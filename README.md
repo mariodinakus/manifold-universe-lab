@@ -1,17 +1,61 @@
-# MANIFOLD — Universe Geometry Lab
+<div align="center">
 
-An offline, dependency-free HTML/Canvas interactive educational laboratory in Greek.
+# MANIFOLD — Geometry of the Universe
 
-## Run
-Open `index.html` in a browser. No installation, no API keys, no server needed. For Vercel, import the GitHub repository, choose Other as framework, leave build command blank and output directory at the root.
+**Διαδραστικό εργαστήριο γεωμετρίας και κοσμολογίας · Interactive geometry & cosmology lab**
+
+[**Live demo →**](https://manifold-universe-lab.vercel.app/)
+
+![license](https://img.shields.io/badge/license-MIT-7da0ff) ![deps](https://img.shields.io/badge/dependencies-0-c4b5fd) ![stack](https://img.shields.io/badge/stack-HTML%20%C2%B7%20CSS%20%C2%B7%20Canvas-ff8fa3)
+
+</div>
+
+Offline, dependency-free educational lab written in Greek. Drag to rotate, scroll to zoom, move the sliders.
 
 ## Modules
-- Spatial geometry: Euclidean, spherical and Poincaré disk; geodesic triangles and angle sums.
-- Mathematical surfaces: torus, Möbius strip, Klein bottle immersion, helicoid, catenoid, saddle, sphere, wave.
-- FLRW: numerical integration on expanding Big Bang branch, fixed radiation density, user-controlled matter, cosmological constant, Hubble constant and scale factor. Comoving points are illustrative, not simulated gravitational structure.
-- Schwarzschild: Flamm spatial embedding; exterior only.
+
+| # | Module | What it shows |
+|---|--------|---------------|
+| 01 | Spatial geometry | Euclidean, spherical and Poincaré-disk geometry; geodesic triangles and angle sums |
+| 02 | Mathematical surfaces | Torus, Möbius strip, Klein bottle immersion, helicoid, catenoid, saddle, sphere, wave |
+| 03 | FLRW cosmology | Friedmann equation with Λ — H₀, Ωₘ, ΩΛ presets (ΛCDM, open, closed, matter) and a(t) plot |
+| 04 | Schwarzschild | Flamm paraboloid, exterior region only |
+
+## Run
+
+No install, no API keys, no build step.
+
+```bash
+git clone https://github.com/mariodinakus/manifold-universe-lab
+cd manifold-universe-lab
+open index.html          # or: python3 -m http.server
+```
+
+Deploy on Vercel: import the repo, framework **Other**, no build command, output directory at the root.
+
+## Structure
+
+```
+index.html   page markup
+styles.css   design system and layout
+app.js       models, numerics and Canvas rendering
+favicon.svg
+```
 
 ## Limits
-Educational, not observational inference, full GR, or an N-body solver. Integration uses midpoint quadrature in log(a), with a finite early-time cutoff. It does not integrate a contracting branch. Spatial curvature alone does not determine global topology or eventual fate. Visual scale is compressed for readability.
 
-References: https://imagine.gsfc.nasa.gov/observatories/satellite/wmap/shape.html and https://arxiv.org/abs/astro-ph/9905116
+Educational only — not an observational fit, full general relativity or an N-body solver.
+
+- Integration uses midpoint quadrature in log(a) with a finite early-time cutoff; the contracting branch is not integrated.
+- Comoving points are illustrative, not simulated gravitational structure.
+- Spatial curvature alone does not determine global topology or the eventual fate of the universe.
+- Visual scale is compressed for readability.
+
+## References
+
+- NASA — [Shape of the universe (WMAP)](https://imagine.gsfc.nasa.gov/observatories/satellite/wmap/shape.html)
+- Hogg — [Distance measures in cosmology](https://arxiv.org/abs/astro-ph/9905116)
+
+## License
+
+[MIT](LICENSE) © Marios Dinakus
