@@ -62,21 +62,109 @@ const info = {
   sphere: ["x=R sin v cos u; y=R sin v sin u; z=R cos v", "Σταθερή θετική Gaussian καμπυλότητα 1/R²."],
   wave: ["z=A sin(3x)cos(3y)", "Περιοδική κυματομορφή."],
 };
+const DOMAINS = {
+  flat: [-2, 2, -2, 2],
+  saddle: [-1.7, 1.7, -1.7, 1.7],
+  wave: [-1.8, 1.8, -1.8, 1.8],
+  sphere: [0, TAU, 0, Math.PI],
+  torus: [0, TAU, 0, TAU],
+  mobius: [0, TAU, -0.48, 0.48],
+  klein: [0, TAU, 0, TAU],
+  helicoid: [-TAU, TAU, -1.5, 1.5],
+  catenoid: [0, TAU, -1.5, 1.5],
+  gravity: [0, TAU, 0, 1.4],
+};
+let renderStyle = "shaded",
+  curvColor = false;
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]],
+  cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]],
+  dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2],
+  norm = (a) => {
+    let n = Math.hypot(...a) || 1;
+    return [a[0] / n, a[1] / n, a[2] / n];
+  };
+// Gaussian curvature K = (LN - M²)/(EG - F²) via central finite differences
+function gaussK(fn, u, v, p) {
+  const e = 1e-3,
+    P = (x, y) => fn(x, y, p);
+  let fu = P(u + e, v).map((x, i) => (x - P(u - e, v)[i]) / (2 * e)),
+    fv = P(u, v + e).map((x, i) => (x - P(u, v - e)[i]) / (2 * e)),
+    c = P(u, v),
+    fuu = P(u + e, v).map((x, i) => (x - 2 * c[i] + P(u - e, v)[i]) / (e * e)),
+    fvv = P(u, v + e).map((x, i) => (x - 2 * c[i] + P(u, v - e)[i]) / (e * e)),
+    fuv = [0, 1, 2].map((i) => (P(u + e, v + e)[i] - P(u + e, v - e)[i] - P(u - e, v + e)[i] + P(u - e, v - e)[i]) / (4 * e * e)),
+    n = norm(cross(fu, fv)),
+    E = dot(fu, fu),
+    F = dot(fu, fv),
+    G = dot(fv, fv),
+    den = E * G - F * F;
+  return den > 1e-9 ? (dot(n, fuu) * dot(n, fvv) - dot(n, fuv) ** 2) / (den * den) * den / den : 0;
+}
+let quadCache = { key: "", quads: [] };
+function quads(name) {
+  let p = tab === "gravity" ? val("mass") : val("shapeP"),
+    key = name + p,
+    NU = 32,
+    NV = 72;
+  if (quadCache.key === key) return quadCache.quads;
+  let fn = surfaces[name],
+    [a, b, c, d] = DOMAINS[name],
+    G = [];
+  for (let i = 0; i <= NU; i++) {
+    G.push([]);
+    for (let j = 0; j <= NV; j++) G[i].push(fn(a + ((b - a) * i) / NU, c + ((d - c) * j) / NV, p));
+  }
+  let out = [];
+  for (let i = 0; i < NU; i++)
+    for (let j = 0; j < NV; j++) {
+      let uc = a + ((b - a) * (i + 0.5)) / NU,
+        vc = c + ((d - c) * (j + 0.5)) / NV;
+      out.push({ p: [G[i][j], G[i + 1][j], G[i + 1][j + 1], G[i][j + 1]], K: gaussK(fn, uc, vc, p) });
+    }
+  quadCache = { key, quads: out };
+  return out;
+}
+function drawShaded(ctx, project) {
+  let name = tab === "geo" ? geom : tab === "gravity" ? "gravity" : $("shape").value,
+    cy = Math.cos(yaw),
+    sy = Math.sin(yaw),
+    cp = Math.cos(pitch),
+    sp = Math.sin(pitch),
+    light = norm([-0.4, -0.5, 0.8]),
+    list = [];
+  for (let q of quads(name)) {
+    let P = q.p.map(project),
+      nw = norm(cross(sub(q.p[1], q.p[0]), sub(q.p[3], q.p[0]))),
+      X = nw[0] * cy - nw[1] * sy,
+      Y = nw[0] * sy + nw[1] * cy,
+      nv = [X, Y * cp - nw[2] * sp, Y * sp + nw[2] * cp],
+      lam = Math.abs(dot(nv, light)),
+      z = (P[0][2] + P[1][2] + P[2][2] + P[3][2]) / 4;
+    list.push([z, P, lam, q.K]);
+  }
+  list.sort((a, b) => a[0] - b[0]);
+  for (let [, P, lam, K] of list) {
+    let base = [105, 145, 235];
+    if (curvColor) {
+      let t = Math.tanh(K * 1.6);
+      base = t > 0 ? [150 + 105 * t, 165 - 22 * t, 190 - 27 * t] : [150 + 25 * t, 165 + 5 * t, 190 + 45 * -t];
+    }
+    let k = 0.28 + 0.72 * lam,
+      col = `rgb(${(base[0] * k) | 0},${(base[1] * k) | 0},${(base[2] * k) | 0})`;
+    ctx.beginPath();
+    P.forEach((v, i) => (i ? ctx.lineTo(v[0], v[1]) : ctx.moveTo(v[0], v[1])));
+    ctx.closePath();
+    ctx.fillStyle = col;
+    ctx.strokeStyle = col;
+    ctx.lineWidth = 0.7;
+    ctx.fill();
+    ctx.stroke();
+  }
+}
 function mesh(name) {
   let p = tab === "gravity" ? val("mass") : val("shapeP"),
     fn = surfaces[name],
-    domain = {
-      flat: [-2, 2, -2, 2],
-      saddle: [-1.7, 1.7, -1.7, 1.7],
-      wave: [-1.8, 1.8, -1.8, 1.8],
-      sphere: [0, TAU, 0, Math.PI],
-      torus: [0, TAU, 0, TAU],
-      mobius: [0, TAU, -0.48, 0.48],
-      klein: [0, TAU, 0, TAU],
-      helicoid: [-TAU, TAU, -1.5, 1.5],
-      catenoid: [0, TAU, -1.5, 1.5],
-      gravity: [0, TAU, 0, 1.4],
-    }[name];
+    domain = DOMAINS[name];
   let [a, b, c, d] = domain,
     lines = [];
   for (let i = 0; i <= 24; i++) {
@@ -265,6 +353,11 @@ function draw() {
     return;
   }
   let name = tab === "geo" ? geom : tab === "gravity" ? "gravity" : $("shape").value;
+  if (renderStyle === "shaded" && name !== "flat") {
+    drawShaded(ctx, project);
+    if (tab === "geo") triangle(ctx, project);
+    return;
+  }
   let lines = mesh(name).map((L) => L.map(project));
   lines.sort(
     (a, b) => a.reduce((s, v) => s + v[2], 0) / a.length - b.reduce((s, v) => s + v[2], 0) / b.length,
@@ -275,7 +368,7 @@ function draw() {
   }
   if (tab === "geo") triangle(ctx, project);
 }
-function plot(series, xMax, yMax, xLabel, yLabel) {
+function plot(series, xMax, yMax, xLabel, yLabel, markers = []) {
   let [ctx, w, h] = size($("plot"));
   ctx.clearRect(0, 0, w, h);
   let L = 48,
@@ -307,6 +400,19 @@ function plot(series, xMax, yMax, xLabel, yLabel) {
       color,
       2,
     );
+  for (let [x, y, label] of markers) {
+    let px = L + (x / xMax) * (R - L),
+      py = B - (y / yMax) * (B - T);
+    ctx.fillStyle = "#ff8fa3";
+    ctx.beginPath();
+    ctx.arc(px, py, 4, 0, TAU);
+    ctx.fill();
+    ctx.fillStyle = "#e8eefb";
+    ctx.font = "11px system-ui";
+    ctx.textAlign = px > R - 90 ? "right" : "left";
+    ctx.fillText(label, px + (px > R - 90 ? -8 : 8), py + (py < T + 20 ? 16 : -8));
+    ctx.textAlign = "left";
+  }
 }
 function stats(id, values) {
   $(id).replaceChildren(
@@ -393,12 +499,18 @@ function update() {
     }
     let xmax = Math.max(15, ...points.map((p) => p[0])),
       ymax = Math.max(1, ...points.map((p) => p[1]));
-    plot([[points, "#7da0ff"]], xmax, ymax, "t (Gyr)", "a(t)");
+    let marks = [[0.0909, "z=10 · πρώτα αστέρια"], [1, "σήμερα (a=1)"]]
+      .map(([a, l]) => [integral(a, C), a, l])
+      .filter(([t]) => Number.isFinite(t) && t <= xmax);
+    plot([[points, "#7da0ff"]], xmax, ymax, "t (Gyr)", "a(t)", marks);
     $("legend").textContent = "Μπλε: διαστολή στον προσβάσιμο κλάδο · έως a=10 ή t=100 Gyr";
   }
   draw();
 }
 function switchTab(n) {
+  $("styleRow").classList.toggle("hidden", n === "cosmo");
+  if (n === "cosmo") $("curvLegend").classList.add("hidden");
+  else $("curvLegend").classList.toggle("hidden", !curvColor);
   tab = n;
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === n));
   for (let id of ["geo", "math", "cosmo", "gravity"]) $(id).classList.toggle("hidden", id !== n);
@@ -507,3 +619,57 @@ function frame(t) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+
+// Render style + curvature color controls
+document.querySelectorAll("[data-style]").forEach(
+  (b) =>
+    (b.onclick = () => {
+      renderStyle = b.dataset.style;
+      document.querySelectorAll("[data-style]").forEach((x) => x.classList.toggle("active", x === b));
+      dirty = true;
+    }),
+);
+$("curv").onclick = () => {
+  curvColor = !curvColor;
+  $("curv").classList.toggle("active", curvColor);
+  $("curvLegend").classList.toggle("hidden", !curvColor);
+  dirty = true;
+};
+
+// Shareable state in the URL hash + PNG export
+const STATE_IDS = ["side", "shape", "shapeP", "h", "m", "l", "a", "mass"];
+function saveState() {
+  let q = new URLSearchParams({ tab, geom });
+  for (let id of STATE_IDS) q.set(id, $(id).value);
+  history.replaceState(null, "", "#" + q.toString());
+}
+function loadState() {
+  let q = new URLSearchParams(location.hash.slice(1));
+  if (!q.has("tab")) return;
+  for (let id of STATE_IDS) if (q.has(id)) $(id).value = q.get(id);
+  if (["flat", "sphere", "hyper"].includes(q.get("geom"))) {
+    geom = q.get("geom");
+    document.querySelectorAll("[data-geom]").forEach((x) => x.classList.toggle("active", x.dataset.geom === geom));
+  }
+  if (["geo", "math", "cosmo", "gravity"].includes(q.get("tab"))) switchTab(q.get("tab"));
+  dirty = true;
+}
+document.querySelectorAll("input,select,[data-geom],[data-preset],#reset").forEach((x) => x.addEventListener(x.matches("input,select") ? "input" : "click", () => setTimeout(saveState, 0)));
+document.querySelectorAll("#tabs button").forEach((b) => b.addEventListener("click", () => setTimeout(saveState, 0)));
+$("shot").onclick = () => {
+  draw();
+  $("view").toBlob((blob) => {
+    let a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "manifold-" + tab + ".png";
+    a.click();
+    URL.revokeObjectURL(a.href);
+  });
+};
+$("share").onclick = () => {
+  saveState();
+  navigator.clipboard?.writeText(location.href);
+  $("share").textContent = "Αντιγράφηκε ✓";
+  setTimeout(() => ($("share").textContent = "Κοινοποίηση"), 1500);
+};
+loadState();

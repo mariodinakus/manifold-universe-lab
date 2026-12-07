@@ -12,6 +12,14 @@
 
 Offline, dependency-free educational lab written in Greek. Drag to rotate, scroll to zoom, move the sliders.
 
+## Features
+
+- Shaded surfaces with Lambert lighting, or classic wireframe
+- **Gaussian curvature colouring** (K>0 coral, K<0 blue) computed numerically for every surface
+- Expansion-history plot with milestones (first stars, today)
+- Shareable links: the full state (tab, sliders, preset) lives in the URL hash
+- PNG export of the current view
+
 ## Modules
 
 | # | Module | What it shows |
