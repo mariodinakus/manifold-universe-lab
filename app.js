@@ -643,6 +643,7 @@ const surfaceName = () => (tab === "geo" ? geom : tab === "gravity" ? "gravity" 
 function glMode() {
   if (!GL.ok) return null;
   if (tab === "lens") return "lens";
+  if (tab === "phen") return phSel === "gw" ? "gw" : null;
   if (tab === "cosmo") return "pts";
   if (tab === "geo" && geom === "hyper") return null;
   return "surf";
@@ -673,6 +674,14 @@ function drawGL(mode, w, h) {
   }
   $("ptBtn").classList.add("hidden");
   $("tessBtn").classList.add("hidden");
+  if (mode === "gw") {
+    GL.surface({ name: "gwplane", fn: surfaces.gwplane, dom: DOMAINS.gwplane, p: 1, yaw, pitch, zoom, w, h, curv: true, style: "shaded", mode: 1, t: phClock % GW_CYCLE });
+    o.fillStyle = "#a6bbd1";
+    o.font = "11px system-ui";
+    o.fillText("Σύρε για περιστροφή · χρώμα = καμπύλωση του χωροχρόνου · σπείρα → συγχώνευση → ringdown", 18, 46);
+    gwPlot();
+    return;
+  }
   if (mode === "lens") {
     GL.lens({ yaw, pitch, zoom, mass: val("lensMass"), disk: $("disk").classList.contains("active"), scale: 0.6 });
     o.fillStyle = "#a6bbd1";
@@ -708,6 +717,10 @@ function draw() {
     o.clearRect(0, 0, ow, oh);
   }
   let project = projection(w, h);
+  if (tab === "phen") {
+    drawPhen(ctx, w, h);
+    return;
+  }
   if (tab === "lens") {
     drawLens(ctx, w, h);
     return;
@@ -874,6 +887,7 @@ function update() {
       ["K max (98%)", fmt(q(0.98), 2)],
     ]);
   }
+  if (tab === "phen") phenSetup();
   if (tab === "gravity") $("massV").textContent = fmt(val("mass"));
   if (tab === "lens") {
     let M = val("lensMass");
@@ -883,6 +897,8 @@ function update() {
       ["Σκιά b = 2.6 rₛ", fmt(2.598 * 2.953 * M, 1) + "×10⁶ km"],
       ["Φωτονιακή σφαίρα", "1.5 rₛ"],
       ["ISCO", "3 rₛ"],
+      ["Θερμοκρασία Hawking", (6.17e-14 / M).toExponential(1) + " K"],
+      ["Χρόνος εξάτμισης", (2.1e85 * M ** 3).toExponential(1) + " έτη"],
     ]);
   }
   if (tab === "cosmo") {
@@ -929,16 +945,17 @@ function switchTab(n) {
   else $("curvLegend").classList.toggle("hidden", !curvColor);
   tab = n;
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === n));
-  for (let id of ["geo", "math", "cosmo", "gravity", "lens"]) $(id).classList.toggle("hidden", id !== n);
+  for (let id of ["geo", "math", "cosmo", "gravity", "lens", "phen"]) $(id).classList.toggle("hidden", id !== n);
   $("stageTitle").textContent = {
     geo: "SPATIAL GEOMETRY",
     math: "MATHEMATICAL MANIFOLDS",
     cosmo: "COSMIC EXPANSION / COMOVING POINTS",
     gravity: "FLAMM PARABOLOID",
     lens: "SCHWARZSCHILD RAY TRACING",
+    phen: "RELATIVITY PHENOMENA",
   }[n];
-  $("plotPanel").classList.toggle("hidden", n === "math" || n === "gravity" || n === "lens");
-  $("styleRow").classList.toggle("hidden", n === "cosmo" || n === "lens");
+  $("plotPanel").classList.toggle("hidden", n === "math" || n === "gravity" || n === "lens" || n === "phen");
+  $("styleRow").classList.toggle("hidden", n === "cosmo" || n === "lens" || n === "phen");
   $("plotTitle").textContent = n === "cosmo" ? "Ιστορία της διαστολής" : "Εργαστήριο τριγώνων";
   $("plotDesc").textContent =
     n === "cosmo"
@@ -946,6 +963,7 @@ function switchTab(n) {
       : "Άθροισμα γωνιών ισόπλευρου γεωδαισιακού τριγώνου έναντι μήκους πλευράς.";
   playing = false;
   $("play").textContent = "▶ Αναπαραγωγή";
+  if (n === "phen") phenSetup();
   zoom = 1;
   dirty = true;
 }
@@ -1015,8 +1033,571 @@ cv.addEventListener(
   { passive: false },
 );
 window.addEventListener("resize", () => (dirty = true));
-let lastLens = 0;
+
+// ======================= PHENOMENA (tab 06) =======================
+surfaces.gwplane = (u, v) => [u, v, 0];
+DOMAINS.gwplane = [-3, 3, -3, 3];
+let phSel = "gw",
+  phClock = 0,
+  phPaused = false,
+  lastFrameT = 0;
+const PH_PLOT = { gw: "Κυματομορφή h(t)", micro: "Καμπύλη φωτός A(t)", dist: "Διάγραμμα Hubble: μέτρο απόστασης μ(z)" };
+const PH_DESC = {
+  gw: "Παραμόρφωση του χωροχρόνου που παρατηρεί ένας ακίνητος παρατηρητής καθώς το δυαδικό συγχωνεύεται (chirp, συγχώνευση, ringdown).",
+  micro: "Μεγέθυνση της πηγής καθώς περνά πίσω από τον φακό (Paczyński).",
+  dist: "Καμπύλες για το τρέχον μοντέλο της καρτέλας 03, για σύμπαν ύλης Ωm=1 και για κενό σύμπαν.",
+};
+// --- shared helpers
+function plotXY(o) {
+  let [ctx, w, h] = size($("plot"));
+  ctx.clearRect(0, 0, w, h);
+  let L = 52,
+    T = 14,
+    R = w - 16,
+    B = h - 34,
+    X = (x) => L + ((x - o.x0) / (o.x1 - o.x0)) * (R - L),
+    Y = (y) => B - ((y - o.y0) / (o.y1 - o.y0)) * (B - T);
+  ctx.font = "11px system-ui";
+  ctx.fillStyle = "#9aaac3";
+  for (let i = 0; i <= 4; i++) {
+    let yy = T + ((B - T) * i) / 4,
+      xx = L + ((R - L) * i) / 4;
+    line(ctx, [[L, yy], [R, yy]], "#25334a");
+    ctx.fillText(fmt(o.y1 - ((o.y1 - o.y0) * i) / 4, o.yd ?? 1), 4, yy + 4);
+    ctx.fillText(fmt(o.x0 + ((o.x1 - o.x0) * i) / 4, o.xd ?? 1), xx - 8, B + 16);
+  }
+  if (o.zero !== undefined) line(ctx, [[L, Y(o.zero)], [R, Y(o.zero)]], "#3a4d70");
+  ctx.fillText(o.xl, Math.max(L, R - 90), h - 4);
+  ctx.fillText(o.yl, L, T - 3);
+  for (let s of o.series) {
+    ctx.save();
+    if (s.dash) ctx.setLineDash([5, 4]);
+    line(ctx, s.pts.map(([x, y]) => [X(x), Y(clamp(y, o.y0, o.y1))]), s.color, s.w || 2);
+    ctx.restore();
+  }
+  if (o.mark) {
+    let [mx, my, lab] = o.mark;
+    ctx.fillStyle = "#ff8fa3";
+    ctx.beginPath();
+    ctx.arc(X(mx), Y(clamp(my, o.y0, o.y1)), 4.5, 0, TAU);
+    ctx.fill();
+    if (lab) {
+      ctx.fillStyle = "#e8eefb";
+      ctx.fillText(lab, Math.min(X(mx) + 8, R - 120), Y(clamp(my, o.y0, o.y1)) - 8);
+    }
+  }
+}
+function wlRGB(nm) {
+  let r = 0,
+    g = 0,
+    b = 0;
+  if (nm >= 380 && nm < 440) (r = (440 - nm) / 60), (b = 1);
+  else if (nm < 490) (g = (nm - 440) / 50), (b = 1);
+  else if (nm < 510) (g = 1), (b = (510 - nm) / 20);
+  else if (nm < 580) (r = (nm - 510) / 70), (g = 1);
+  else if (nm < 645) (r = 1), (g = (645 - nm) / 65);
+  else if (nm <= 750) r = 1;
+  else return null;
+  let f = nm < 420 ? 0.35 + (0.65 * (nm - 380)) / 40 : nm > 700 ? 0.35 + (0.65 * (750 - nm)) / 50 : 1;
+  return [r * f, g * f, b * f].map((x) => Math.round(255 * Math.pow(x, 0.8)));
+}
+// cosmology distances from the parameters of tab 03
+function cosmoD(z) {
+  let C = cosm(),
+    N = 400,
+    s = 0;
+  for (let i = 0; i < N; i++) {
+    let zz = ((i + 0.5) / N) * z,
+      zp = 1 + zz,
+      e = C.r * zp ** 4 + C.m * zp ** 3 + C.k * zp ** 2 + C.l;
+    s += 1 / Math.sqrt(Math.max(e, 1e-9));
+  }
+  let dh = 299792.458 / C.H,
+    chi = (s * z) / N,
+    ok = Math.sqrt(Math.abs(C.k)),
+    DM = Math.abs(C.k) < 1e-6 ? dh * chi : C.k > 0 ? (dh * Math.sinh(ok * chi)) / ok : (dh * Math.sin(ok * chi)) / ok;
+  return { DM, DL: DM * (1 + z), DA: DM / (1 + z), DC: dh * chi, C };
+}
+const muOf = (DL) => 5 * Math.log10(Math.max(DL, 1e-6)) + 25;
+// ---------- 1. gravitational waves
+const GW = { O0: 1.6, TC: 22, CW: 1.25 };
+const gwOm = (u) => (u < 0 ? GW.O0 : GW.O0 * Math.pow(Math.max(1 - u / GW.TC, 0.0008), -0.375)),
+  gwPh = (u) => (u < 0 ? GW.O0 * u : ((8 / 5) * GW.O0 * GW.TC * (1 - Math.pow(Math.max(1 - u / GW.TC, 0), 0.625))));
+const GW_CYCLE = GW.TC + 7.5;
+function gwStrain(t, r = 1.6) {
+  let u = t - r / GW.CW,
+    fade = clamp(t / 1.5, 0, 1) * (1 - clamp((t - GW.TC - 5) / 2, 0, 1)),
+    h;
+  if (u < GW.TC) h = Math.pow(gwOm(u) / GW.O0, 0.667) * Math.cos(2 * gwPh(u));
+  else {
+    let ud = u - GW.TC,
+      of = gwOm(GW.TC * 0.9992);
+    h = Math.pow(of / GW.O0, 0.667) * Math.exp(-ud * 1.1) * Math.cos(2 * (gwPh(GW.TC * 0.9992) + of * 1.25 * ud));
+  }
+  return ((0.16 * h) / Math.sqrt(r + 0.35)) * fade * clamp(u + 2 + 3, 0, 3) / 3;
+}
+function gwPlot() {
+  let t = phClock % GW_CYCLE,
+    pts = [];
+  for (let i = 0; i <= 700; i++) pts.push([(i / 700) * GW_CYCLE, gwStrain((i / 700) * GW_CYCLE) * 1]);
+  plotXY({ x0: 0, x1: GW_CYCLE, y0: -0.17, y1: 0.17, zero: 0, xl: "t (s)", yl: "h (σχετικά)", yd: 2, xd: 0, series: [{ pts, color: "#7da0ff" }], mark: [t, gwStrain(t), ""] });
+}
+// ---------- 2. perihelion precession
+function precessionDraw(ctx, w, h) {
+  let e = val("phE"),
+    eps = val("phEps"),
+    p = 1,
+    NORB = 9,
+    dphi = 0.01,
+    u = (1 + e) / p,
+    v = 0,
+    pts = [],
+    peri = [],
+    ph = 0,
+    prevU = u,
+    prevPrev = u;
+  const f = (uu) => -uu + 1 / p + eps * uu * uu;
+  for (let i = 0; i < (NORB * TAU) / dphi; i++) {
+    let k1u = v,
+      k1v = f(u),
+      k2u = v + (dphi / 2) * k1v,
+      k2v = f(u + (dphi / 2) * k1u),
+      k3u = v + (dphi / 2) * k2v,
+      k3v = f(u + (dphi / 2) * k2u),
+      k4u = v + dphi * k3v,
+      k4v = f(u + dphi * k3u);
+    u += (dphi / 6) * (k1u + 2 * k2u + 2 * k3u + k4u);
+    v += (dphi / 6) * (k1v + 2 * k2v + 2 * k3v + k4v);
+    ph += dphi;
+    if (u <= 0.02) break;
+    pts.push([ph, u]);
+    if (pts.length > 2 && prevU > prevPrev && prevU > u) peri.push(ph - dphi);
+    prevPrev = prevU;
+    prevU = u;
+  }
+  let rmax = Math.max(...pts.map((q) => 1 / q[1])),
+    S = (0.43 * Math.min(w, h)) / Math.max(rmax, 1.2),
+    cx = w / 2,
+    cy = h / 2,
+    P = ([a, uu]) => [cx + (cos(a) / uu) * S, cy + (sin(a) / uu) * S];
+  ctx.save();
+  let g = ctx.createRadialGradient(cx, cy, 0, cx, cy, 36);
+  g.addColorStop(0, "rgba(255,255,255,.95)");
+  g.addColorStop(0.25, "rgba(196,181,253,.7)");
+  g.addColorStop(1, "rgba(125,160,255,0)");
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 36, 0, TAU);
+  ctx.fill();
+  line(ctx, pts.map(P), "rgba(125,160,255,.55)", 1.3);
+  peri.slice(0, NORB).forEach((a, i) => {
+    let uu = pts.find((q) => Math.abs(q[0] - a) < dphi)?.[1] ?? 1;
+    let [x, y] = P([a, uu]);
+    ctx.fillStyle = "#ff8fa3";
+    ctx.beginPath();
+    ctx.arc(x, y, 3.4, 0, TAU);
+    ctx.fill();
+  });
+  // planet
+  let cur = pts[Math.floor(phClock * 70) % pts.length];
+  let [px, py] = P(cur);
+  ctx.fillStyle = "#fff";
+  ctx.shadowColor = "#7da0ff";
+  ctx.shadowBlur = 14;
+  ctx.beginPath();
+  ctx.arc(px, py, 5.5, 0, TAU);
+  ctx.fill();
+  ctx.restore();
+  ctx.fillStyle = "#a6bbd1";
+  ctx.font = "12px system-ui";
+  ctx.fillText("Κόκκινες τελείες: περιήλια · η ελλειπτική τροχιά προωθείται λόγω καμπύλωσης", 18, 46);
+  return null;
+}
+// ---------- 3. microlensing
+function microDraw(ctx, w, h) {
+  let u0 = val("phU0"),
+    t = ((phClock * 0.45) % 6) - 3,
+    R = Math.min(w, h) * 0.17,
+    cx = w / 2,
+    cy = h / 2,
+    sx = t,
+    sy = u0,
+    u = Math.hypot(sx, sy),
+    ux = sx / u,
+    uy = sy / u;
+  ctx.save();
+  ctx.strokeStyle = "rgba(125,160,255,.45)";
+  ctx.setLineDash([6, 5]);
+  ctx.beginPath();
+  ctx.arc(cx, cy, R, 0, TAU);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  line(ctx, [[cx - 3 * R, cy - u0 * R], [cx + 3 * R, cy - u0 * R]], "rgba(255,255,255,.12)", 1);
+  // lens
+  let lg = ctx.createRadialGradient(cx, cy, 0, cx, cy, 16);
+  lg.addColorStop(0, "#000");
+  lg.addColorStop(0.6, "#000");
+  lg.addColorStop(1, "rgba(196,181,253,.5)");
+  ctx.fillStyle = lg;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 16, 0, TAU);
+  ctx.fill();
+  // images: θ± = (u ± √(u²+4))/2 along the lens→source line
+  let sq = Math.sqrt(u * u + 4),
+    A = (u * u + 2) / (u * sq),
+    th = [(u + sq) / 2, (u - sq) / 2];
+  th.forEach((q, i) => {
+    let x = cx + ux * q * R,
+      y = cy - uy * q * R,
+      m = Math.abs(1 / (1 - Math.pow(1 / q, 4))),
+      rr = clamp(3 + 3.4 * Math.sqrt(m), 3, 26);
+    let gg = ctx.createRadialGradient(x, y, 0, x, y, rr * 2.2);
+    gg.addColorStop(0, i ? "rgba(255,143,163,.95)" : "rgba(196,181,253,.95)");
+    gg.addColorStop(1, "rgba(125,160,255,0)");
+    ctx.fillStyle = gg;
+    ctx.beginPath();
+    ctx.arc(x, y, rr * 2.2, 0, TAU);
+    ctx.fill();
+    ctx.fillStyle = "#fff";
+    ctx.beginPath();
+    ctx.arc(x, y, rr * 0.45, 0, TAU);
+    ctx.fill();
+  });
+  // true source
+  ctx.strokeStyle = "#fff";
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.arc(cx + sx * R, cy - sy * R, 5, 0, TAU);
+  ctx.stroke();
+  ctx.restore();
+  ctx.fillStyle = "#a6bbd1";
+  ctx.font = "12px system-ui";
+  ctx.fillText("Κύκλος = ακτίνα Einstein · λευκός κύκλος = πραγματική θέση πηγής · φωτεινές κουκκίδες = είδωλα", 18, 46);
+  return { u, A, t };
+}
+function microPlot(t, u0) {
+  let pts = [];
+  for (let i = 0; i <= 300; i++) {
+    let tt = -3 + (6 * i) / 300,
+      u = Math.hypot(tt, u0);
+    pts.push([tt, (u * u + 2) / (u * Math.sqrt(u * u + 4))]);
+  }
+  let Am = Math.max(...pts.map((q) => q[1])),
+    u = Math.hypot(t, u0);
+  plotXY({ x0: -3, x1: 3, y0: 1, y1: Math.ceil(Am + 0.5), xl: "t / t_E", yl: "A (μεγέθυνση)", series: [{ pts, color: "#7da0ff" }], mark: [t, (u * u + 2) / (u * Math.sqrt(u * u + 4)), "A=" + fmt((u * u + 2) / (u * Math.sqrt(u * u + 4)), 2)] });
+}
+// ---------- 4. cosmological redshift spectrum
+const LINES = [[656.3, "Hα"], [486.1, "Hβ"], [434.0, "Hγ"], [410.2, "Hδ"], [589.3, "Na D"], [396.8, "Ca H"], [393.4, "Ca K"]];
+function redshiftDraw(ctx, w, h) {
+  let z = val("phZ"),
+    X0 = 70,
+    X1 = w - 24,
+    L0 = 300,
+    L1 = 2200,
+    X = (nm) => X0 + ((nm - L0) / (L1 - L0)) * (X1 - X0),
+    bar = (y, hh, shift, label) => {
+      for (let px = 0; px < X1 - X0; px++) {
+        let nm = L0 + (px / (X1 - X0)) * (L1 - L0),
+          c = wlRGB(nm);
+        ctx.fillStyle = c ? `rgb(${c})` : nm < 380 ? "#1a1236" : "#2b0f1c";
+        ctx.fillRect(X0 + px, y, 1.5, hh);
+      }
+      ctx.fillStyle = "#9aaac3";
+      ctx.font = "11px system-ui";
+      ctx.fillText(label, X0, y - 8);
+      for (let [nm, name] of LINES) {
+        let x = X(nm * (1 + shift));
+        ctx.fillStyle = "rgba(0,0,0,.85)";
+        ctx.fillRect(x - 1, y, 2.4, hh);
+        if (shift && x < X1) {
+          ctx.fillStyle = "#fff";
+          ctx.fillText(name, x - 8, y + hh + 14 + (name.startsWith("Ca") ? 12 : 0));
+        }
+      }
+    },
+    y1 = h * 0.2,
+    y2 = h * 0.58,
+    bh = Math.min(70, h * 0.16);
+  bar(y1, bh, 0, "ΡΕΣΤ-πλαίσιο: φάσμα με γραμμές απορρόφησης");
+  bar(y2, bh, z, `ΠΑΡΑΤΗΡΟΥΜΕΝΟ (z = ${fmt(z, 2)}): κάθε μήκος κύματος × (1+z) = ×${fmt(1 + z, 2)}`);
+  // arrows
+  ctx.strokeStyle = "rgba(255,143,163,.6)";
+  ctx.lineWidth = 1;
+  for (let [nm] of LINES.slice(0, 5)) {
+    let a = X(nm),
+      b = X(nm * (1 + z));
+    if (b > X1) continue;
+    ctx.beginPath();
+    ctx.moveTo(a, y1 + bh);
+    ctx.lineTo(b, y2);
+    ctx.stroke();
+  }
+  ctx.fillStyle = "#9aaac3";
+  ctx.font = "11px system-ui";
+  for (let nm = 400; nm <= 2200; nm += 400) ctx.fillText(nm + " nm", X(nm) - 14, h - 10);
+  ctx.fillText("UV", X0, h - 26);
+  ctx.fillText("ορατό", X(560), h - 26);
+  ctx.fillText("υπέρυθρο →", X(1300), h - 26);
+}
+// ---------- 5. relativistic flight
+const FSTARS = (() => {
+  let s = 424242,
+    r = () => ((s = (1664525 * s + 1013904223) >>> 0) / 4294967296);
+  return Array.from({ length: 2600 }, () => {
+    let z = r() * 2 - 1,
+      a = r() * TAU,
+      q = Math.sqrt(1 - z * z);
+    return [z, q * cos(a), q * sin(a), r()];
+  });
+})();
+function flightDraw(ctx, w, h) {
+  let b = val("phBeta"),
+    gm = 1 / Math.sqrt(1 - b * b),
+    cx = w / 2,
+    cy = h / 2,
+    R = Math.min(w, h) * 0.46,
+    TM = Math.PI * 0.82;
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, R, 0, TAU);
+  ctx.clip();
+  ctx.fillStyle = "#02040a";
+  ctx.fillRect(cx - R, cy - R, 2 * R, 2 * R);
+  for (let [c, y, z, m] of FSTARS) {
+    let den = 1 + b * c,
+      cp = (c + b) / den,
+      sp = Math.sqrt(Math.max(0, 1 - c * c)) / (gm * den),
+      th = Math.atan2(sp, cp),
+      D = gm * den;
+    if (th > TM) continue;
+    let rr = (th / TM) * R,
+      az = Math.atan2(z, y),
+      x = cx + rr * cos(az),
+      yy = cy + rr * sin(az),
+      t = clamp(Math.log2(D) / 2.5, -1, 1),
+      col = t > 0 ? [255 - 120 * t, 255 - 60 * t, 255] : [255, 255 + 90 * t, 255 + 190 * t],
+      br = clamp(0.35 + 0.65 * m, 0, 1) * clamp(Math.pow(D, 1.2), 0.15, 3);
+    ctx.fillStyle = `rgba(${col.map((x) => clamp(x | 0, 0, 255))},${clamp(br, 0.05, 1)})`;
+    let sz = 0.9 + 1.8 * m * clamp(D, 0.5, 2.5);
+    ctx.fillRect(x - sz / 2, yy - sz / 2, sz, sz);
+  }
+  ctx.restore();
+  ctx.strokeStyle = "rgba(125,160,255,.35)";
+  ctx.lineWidth = 1;
+  for (let k of [30, 60, 90, 120]) {
+    ctx.beginPath();
+    ctx.arc(cx, cy, (k * Math.PI) / 180 / TM * R, 0, TAU);
+    ctx.stroke();
+    ctx.fillStyle = "#7f93b5";
+    ctx.font = "10px system-ui";
+    ctx.fillText(k + "°", cx + ((k * Math.PI) / 180 / TM) * R * 0.707 + 3, cy - ((k * Math.PI) / 180 / TM) * R * 0.707);
+  }
+  ctx.strokeStyle = "#7da0ff";
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.arc(cx, cy, R, 0, TAU);
+  ctx.stroke();
+  ctx.fillStyle = "#a6bbd1";
+  ctx.font = "12px system-ui";
+  ctx.fillText("Προς τα εμπρός (έως 148°) · απόκλιση φωτός και Doppler χρώμα · β=" + fmt(b, 3), 18, 46);
+}
+// ---------- 6. tidal forces
+const BH = { stellar: { M: 10, name: "Αστρική 10 M☉" }, smbh: { M: 4e6, name: "Υπερμεγέθης 4×10⁶ M☉" } };
+let tidalType = "stellar";
+function tidalCalc() {
+  let x = 10 ** val("phTr"),
+    Ms = BH[tidalType].M,
+    rs = 2953 * Ms,
+    L = 1.8,
+    c = 299792458,
+    da = (c * c * L) / (x ** 3 * rs * rs),
+    tau = (Math.PI / 2) * (rs / c) * x ** 1.5;
+  return { x, rs, da, g: da / 9.81, tau };
+}
+function tidalDraw(ctx, w, h) {
+  let T = tidalCalc(),
+    s = 1 + 2.1 * Math.tanh(Math.log10(1 + T.g) / 5),
+    cx = w * 0.64,
+    cy = h * 0.52,
+    sc = Math.min(w, h) / 480;
+  // black hole + distance rail
+  let bx = w * 0.17,
+    bg = ctx.createRadialGradient(bx, cy, 0, bx, cy, 120 * sc);
+  bg.addColorStop(0, "#000");
+  bg.addColorStop(0.45, "#000");
+  bg.addColorStop(0.5, "rgba(196,181,253,.9)");
+  bg.addColorStop(0.62, "rgba(255,143,163,.25)");
+  bg.addColorStop(1, "rgba(125,160,255,0)");
+  ctx.fillStyle = bg;
+  ctx.beginPath();
+  ctx.arc(bx, cy, 120 * sc, 0, TAU);
+  ctx.fill();
+  line(ctx, [[bx + 55 * sc, cy + 130 * sc], [w - 30, cy + 130 * sc]], "#25334a", 1);
+  let fx = bx + 55 * sc + ((val("phTr") - 0.004) / 1.996) * (w - 30 - bx - 55 * sc);
+  ctx.fillStyle = "#ff8fa3";
+  ctx.beginPath();
+  ctx.arc(fx, cy + 130 * sc, 5, 0, TAU);
+  ctx.fill();
+  ctx.fillStyle = "#9aaac3";
+  ctx.font = "11px system-ui";
+  ctx.fillText("ορίζοντας", bx + 50 * sc, cy + 148 * sc);
+  ctx.fillText("100 rₛ", w - 70, cy + 148 * sc);
+  // figure (stretched along the radial axis = vertical here)
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.scale(1 / Math.sqrt(s), s);
+  ctx.strokeStyle = "#e8eefb";
+  ctx.fillStyle = "#e8eefb";
+  ctx.lineWidth = 4 * sc;
+  ctx.lineCap = "round";
+  let u = 26 * sc;
+  ctx.beginPath();
+  ctx.arc(0, -4 * u, 0.8 * u, 0, TAU);
+  ctx.fill();
+  for (let [a, b2, c2, d] of [[0, -3.1, 0, -0.2], [0, -2.6, -1.1, -1.5], [0, -2.6, 1.1, -1.5], [0, -0.2, -0.7, 2.3], [0, -0.2, 0.7, 2.3]]) {
+    ctx.beginPath();
+    ctx.moveTo(a * u, b2 * u);
+    ctx.lineTo(c2 * u, d * u);
+    ctx.stroke();
+  }
+  ctx.restore();
+  ctx.fillStyle = "#a6bbd1";
+  ctx.font = "12px system-ui";
+  ctx.fillText("Σχήμα: " + BH[tidalType].name + " · διάταση " + fmt(s, 2) + "× (λογαριθμική κλίμακα)", 18, 46);
+  return T;
+}
+// ---------- 7. Hubble diagram
+function distPlot() {
+  let C = cosm(),
+    z1 = 2.2,
+    ser = (fnz) => Array.from({ length: 121 }, (_, i) => [0.01 + (z1 * i) / 120, fnz(0.01 + (z1 * i) / 120)]),
+    mu = (zz) => muOf(cosmoD(zz).DL),
+    eds = (zz) => muOf((2 * 299792.458 / C.H) * (1 + zz) * (1 - 1 / Math.sqrt(1 + zz))),
+    emp = (zz) => muOf((299792.458 / C.H) * zz * (1 + zz / 2)),
+    z = val("phZ2");
+  plotXY({ x0: 0, x1: z1, y0: 34, y1: 47.5, xl: "z", yl: "μ = m−M", xd: 1, yd: 0, series: [{ pts: ser(mu), color: "#7da0ff" }, { pts: ser(eds), color: "#c4b5fd", dash: true, w: 1.6 }, { pts: ser(emp), color: "#ff8fa3", dash: true, w: 1.6 }], mark: [z, mu(z), "z=" + fmt(z, 2)] });
+}
+// ---------- dispatcher
+function drawPhen(ctx, w, h) {
+  let info = null;
+  if (phSel === "prec") info = precessionDraw(ctx, w, h);
+  else if (phSel === "micro") {
+    info = microDraw(ctx, w, h);
+    microPlot(info.t, val("phU0"));
+  } else if (phSel === "redshift") redshiftDraw(ctx, w, h);
+  else if (phSel === "flight") flightDraw(ctx, w, h);
+  else if (phSel === "tidal") tidalDraw(ctx, w, h);
+  else if (phSel === "dist") {
+    distPlot();
+    // illustrative: expanding grid of galaxies
+    let C = cosm();
+    ctx.fillStyle = "#a6bbd1";
+    ctx.font = "13px system-ui";
+    ctx.fillText("Μπλε: τρέχον μοντέλο (καρτέλα 03) · μωβ: Ωm=1 · κοραλί: κενό σύμπαν", 18, 46);
+    ctx.fillText("Πιο αμυδρές πηγές στο ίδιο z ⇒ επιταχυνόμενη διαστολή (ΩΛ>0)", 18, 68);
+    drawGalaxies(ctx, w, h);
+  } else if (phSel === "gw") {
+    ctx.fillStyle = "#ff8fa3";
+    ctx.font = "14px system-ui";
+    ctx.fillText("Τα βαρυτικά κύματα χρειάζονται WebGL2", 18, 60);
+  }
+  return info;
+}
+function drawGalaxies(ctx, w, h) {
+  // a comoving grid: points spread with the scale factor chosen by z2 (a=1/(1+z))
+  let a = 1 / (1 + val("phZ2")),
+    cx = w / 2,
+    cy = h * 0.62,
+    sp = 24 + 70 * a;
+  for (let i = -8; i <= 8; i++)
+    for (let j = -3; j <= 3; j++) {
+      let x = cx + i * sp,
+        y = cy + j * sp * 0.8;
+      if (x < 20 || x > w - 20) continue;
+      ctx.fillStyle = (i + j) % 3 === 0 ? "rgba(255,143,163,.8)" : "rgba(125,160,255,.75)";
+      ctx.beginPath();
+      ctx.arc(x, y, 2.4, 0, TAU);
+      ctx.fill();
+    }
+  ctx.fillStyle = "#9aaac3";
+  ctx.font = "11px system-ui";
+  ctx.fillText("Συγκινούμενο πλέγμα στο z επιλεγμένο: κλίμακα a=" + fmt(a, 3), 18, h - 14);
+}
+function phenStats() {
+  let rows = [];
+  if (phSel === "gw") {
+    let t = phClock % GW_CYCLE,
+      o = t < GW.TC ? gwOm(t) : gwOm(GW.TC * 0.9992) * 1.25;
+    rows = [["Φάση", t < GW.TC ? "Σπείρα (inspiral)" : "Συγχώνευση · ringdown"], ["f_GW (σχ.)", fmt(o / Math.PI, 2) + " Hz"], ["Χρόνος στον κύκλο", fmt(t, 1) + " s"], ["Διαδρομή", "Ω ∝ (1−t/T)^(−3/8)"]];
+  } else if (phSel === "prec") {
+    let e = val("phE"),
+      eps = val("phEps"),
+      th = ((TAU * eps) / 1) * (180 / Math.PI);
+    rows = [["Μετατόπιση / τροχιά", fmt(th, 1) + "°"], ["Εκκεντρότητα e", fmt(e, 2)], ["Ερμής (πραγματική)", "43″ / αιώνα"], ["Τύπος", "Δφ = 6πGM/(c²p)"]];
+  } else if (phSel === "micro") {
+    let u0 = val("phU0");
+    rows = [["Μέγιστη μεγέθυνση", fmt((u0 * u0 + 2) / (u0 * Math.sqrt(u0 * u0 + 4)), 2) + "×"], ["Παράμετρος κρούσης u₀", fmt(u0, 2) + " θ_E"], ["Είδωλα", "2 (εκτός από u=0: δακτύλιος)"], ["Ανάλυση", "Einstein θ_E = √(4GM/c²·D_ls/(D_l D_s))"]];
+  } else if (phSel === "redshift") {
+    let z = val("phZ"),
+      D = cosmoD(z),
+      C = D.C,
+      a = 1 / (1 + z),
+      lb = integral(1, C) - integral(a, C);
+    rows = [["Συγκινούμενη απόσταση", fmt(D.DC * 3.2616e-3, 2) + " Gly"], ["Lookback time", fmt(lb, 2) + " Gyr"], ["Θερμοκρασία CMB", fmt(2.725 * (1 + z), 2) + " K"], ["Hα παρατηρείται στα", fmt(656.3 * (1 + z), 0) + " nm"]];
+  } else if (phSel === "flight") {
+    let b = val("phBeta"),
+      gm = 1 / Math.sqrt(1 - b * b);
+    rows = [["Παράγοντας γ", fmt(gm, 2)], ["Διαστολή χρόνου", "1 s πλοίου = " + fmt(gm, 2) + " s Γης"], ["Συστολή μήκους", "×" + fmt(1 / gm, 3)], ["Doppler εμπρός", "×" + fmt(Math.sqrt((1 + b) / (1 - b)), 2) + " συχνότητα"]];
+  } else if (phSel === "tidal") {
+    let T = tidalCalc();
+    rows = [["Απόσταση", fmt(T.x, 2) + " rₛ (" + ((T.rs * T.x) / 1000 >= 1e6 ? ((T.rs * T.x) / 1000).toExponential(1) : fmt((T.rs * T.x) / 1000, 1)) + " km)"], ["Δια-παλιρροϊκή (1.8 m)", T.g >= 1e3 || T.g < 0.01 ? T.g.toExponential(1) + " g" : fmt(T.g, 2) + " g"], ["rₛ", fmt(T.rs / 1000, 1) + " km"], ["Χρόνος πτώσης στο κέντρο", T.tau < 1 ? T.tau.toExponential(1) + " s" : fmt(T.tau, 1) + " s"]];
+  } else if (phSel === "dist") {
+    let z = val("phZ2"),
+      D = cosmoD(z);
+    rows = [["D_L (φωτεινότητας)", fmt(D.DL, 0) + " Mpc"], ["D_A (γωνιακή)", fmt(D.DA, 0) + " Mpc"], ["Κλίμακα", fmt((D.DA * 1000) / 206265, 2) + " kpc/″"], ["μ = m−M", fmt(muOf(D.DL), 2)]];
+  }
+  stats("phStats", rows);
+}
+const PH_NOTES = {
+  gw: "Η σπείρα είναι το πεδίο τετραπόλου cos 2(Φ(t−r/c)−θ). Οι μάζες ‘βυθίζουν’ τον χωροχρόνο· στο τέλος συγχωνεύονται και η νέα μαύρη τρύπα ‘χτυπά’ (ringdown). Κλίμακες ποιοτικές.",
+  prec: "Το GR προσθέτει όρο 3GM·u²/c² στην τροχιά, οπότε η έλλειψη δεν κλείνει: το περιήλιο προχωρά. Εδώ το φαινόμενο είναι υπερβολικά μεγαλωμένο· στον Ερμή είναι 43″ ανά αιώνα.",
+  micro: "Όταν μια πηγή περνά πίσω από ένα αντικείμενο, το φως διπλώνεται σε δύο είδωλα και η συνολική φωτεινότητα ανεβαίνει και πέφτει συμμετρικά — έτσι ανιχνεύονται εξωπλανήτες και σκοτεινά σώματα.",
+  redshift: "Η διαστολή τεντώνει το φως: κάθε μήκος κύματος πολλαπλασιάζεται επί (1+z). Οι γραμμές Balmer του υδρογόνου μετακινούνται προς το υπέρυθρο· οι αποστάσεις προέρχονται από το μοντέλο της καρτέλας 03.",
+  flight: "Σε σχετικιστική ταχύτητα η εικόνα του ουρανού συμπιέζεται προς την κατεύθυνση κίνησης (aberration), τα αστέρια εμπρός γίνονται μπλε και φωτεινότερα (Doppler & beaming), πίσω κόκκινα.",
+  tidal: "Η παλιρροϊκή διαφορά 2GM·L/r³ μεγαλώνει απότομα κοντά στη μικρή μαύρη τρύπα (σπαγγετοποίηση), ενώ σε υπερμεγέθη διαβαίνεις τον ορίζοντα σχεδόν ανεπαίσθητα.",
+  dist: "Οι αποστάσεις φωτεινότητας εξαρτώνται από Ωm και ΩΛ. Αν η διαστολή επιταχύνεται, οι μακρινές supernovae φαίνονται πιο αμυδρές από ό,τι σε σύμπαν ύλης.",
+};
+const PH_PLOT_ON = { gw: 1, micro: 1, dist: 1 };
+function phenSetup() {
+  phSel = $("phSel").value;
+  document.querySelectorAll(".ph").forEach((d) => d.classList.toggle("hidden", d.dataset.ph !== phSel));
+  $("phNote").textContent = PH_NOTES[phSel];
+  $("phSpeedRow").classList.toggle("hidden", !["gw", "prec", "micro"].includes(phSel));
+  $("plotPanel").classList.toggle("hidden", !PH_PLOT_ON[phSel]);
+  if (PH_PLOT_ON[phSel]) {
+    $("plotTitle").textContent = PH_PLOT[phSel];
+    $("plotDesc").textContent = PH_DESC[phSel];
+    $("legend").textContent = phSel === "dist" ? "Μπλε: μοντέλο καρτέλας 03 · μωβ: Ωm=1 · κοραλί: κενό" : "";
+  }
+  for (let [id, v] of [["phEV", fmt(val("phE"), 2)], ["phEpsV", fmt(val("phEps"), 3)], ["phU0V", fmt(val("phU0"), 2)], ["phZV", fmt(val("phZ"), 2)], ["phBetaV", fmt(val("phBeta"), 3) + " c"], ["phTrV", fmt(10 ** val("phTr"), 2) + " rₛ"], ["phZ2V", fmt(val("phZ2"), 2)], ["phSV", fmt(val("phSpeed"), 2) + "×"]]) $(id).textContent = v;
+  phenStats();
+}
+
+// controls
+$("phSel").onchange = () => { phClock = 0; dirty = true; };
+$("phPause").onclick = () => { phPaused = !phPaused; $("phPause").textContent = phPaused ? "▶ Συνέχεια" : "⏸ Παύση"; };
+for (let [id, k] of [["phStellar", "stellar"], ["phSmbh", "smbh"]])
+  $(id).onclick = () => {
+    tidalType = k;
+    $("phStellar").classList.toggle("active", k === "stellar");
+    $("phSmbh").classList.toggle("active", k === "smbh");
+    dirty = true;
+  };
+
+let lastLens = 0, lastPh = 0;
 function frame(t) {
+  let dtp = Math.min(0.05, (t - lastFrameT) / 1000);
+  lastFrameT = t;
   if (playing && t - last > 100) {
     let v = val("a") + 0.025;
     if (v >= 1 || !Number.isFinite(integral(10 ** v, cosm()))) {
@@ -1031,6 +1612,16 @@ function frame(t) {
   if (dirty) {
     dirty = false;
     update();
+  } else if (tab === "phen" && ["gw", "prec", "micro"].includes(phSel)) {
+    if (!phPaused) phClock += dtp * val("phSpeed");
+    if (t - lastPh > 33) {
+      lastPh = t;
+      if (phSel === "gw" && !drag && rotating) yaw += 0.004;
+      draw();
+      if (t % 6 < 1) phenStats();
+    }
+  } else if (tab === "phen" && phSel === "gw") {
+    draw();
   } else if (tab === "lens") {
     if (t - lastLens > 33) {
       lastLens = t;
@@ -1068,7 +1659,7 @@ $("curv").onclick = () => {
 };
 
 // Shareable state in the URL hash + PNG export
-const STATE_IDS = ["side", "shape", "shapeP", "h", "m", "l", "a", "mass", "lensMass"];
+const STATE_IDS = ["side", "shape", "shapeP", "h", "m", "l", "a", "mass", "lensMass", "phSel", "phE", "phEps", "phU0", "phZ", "phBeta", "phTr", "phZ2"];
 function saveState() {
   let q = new URLSearchParams({ tab, geom });
   for (let id of STATE_IDS) q.set(id, $(id).value);
@@ -1082,7 +1673,7 @@ function loadState() {
     geom = q.get("geom");
     document.querySelectorAll("[data-geom]").forEach((x) => x.classList.toggle("active", x.dataset.geom === geom));
   }
-  if (["geo", "math", "cosmo", "gravity", "lens"].includes(q.get("tab"))) switchTab(q.get("tab"));
+  if (["geo", "math", "cosmo", "gravity", "lens", "phen"].includes(q.get("tab"))) switchTab(q.get("tab"));
   dirty = true;
 }
 document.querySelectorAll("input,select,[data-geom],[data-preset],#reset").forEach((x) => x.addEventListener(x.matches("input,select") ? "input" : "click", () => setTimeout(saveState, 0)));
@@ -1187,8 +1778,8 @@ quizRender();
 // Keyboard shortcuts
 addEventListener("keydown", (e) => {
   if (e.metaKey || e.ctrlKey || e.altKey || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
-  let tabs = ["geo", "math", "cosmo", "gravity", "lens"];
-  if (e.key >= "1" && e.key <= "5") switchTab(tabs[e.key - 1]), saveState();
+  let tabs = ["geo", "math", "cosmo", "gravity", "lens", "phen"];
+  if (e.key >= "1" && e.key <= "6") switchTab(tabs[e.key - 1]), saveState();
   else if (e.key === " ") {
     e.preventDefault();
     if (tab === "cosmo") $("play").click();

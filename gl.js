@@ -56,11 +56,39 @@ vec4 toClip(vec3 v){ float s=uScale/(1.0-v.z/7.0); return vec4(v.x*s*2.0/uRes.x,
 precision highp float;
 layout(location=0) in vec3 aP0; layout(location=1) in vec3 aN0; layout(location=2) in float aK0;
 layout(location=3) in vec3 aP1; layout(location=4) in vec3 aN1; layout(location=5) in float aK1;
-uniform float uMix;
+uniform float uMix; uniform int uMode; uniform float uT;
 ${VIEW}
 out vec3 vN; out float vK; out vec3 vV;
+// ---- gravitational waves from an inspiralling binary (quadrupole spiral, chirp, merger, ringdown)
+const float O0=1.6, TC=22., CW=1.25;
+float Om(float u){ return u<0.? O0 : O0*pow(max(1.-u/TC,.0008),-.375); }
+float Ph(float u){ return u<0.? O0*u : (8./5.)*O0*TC*(1.-pow(max(1.-u/TC,0.),.625)); }
+float wells(vec2 x,float t){
+  float s=0.;
+  if(t<TC){
+    float o=Om(t), d=.85*pow(O0/o,.667), ph=Ph(t);
+    vec2 a=d*vec2(cos(ph),sin(ph));
+    s-=.42/sqrt(dot(x-a,x-a)+.05)+.42/sqrt(dot(x+a,x+a)+.05);
+  } else { s-=.84/sqrt(dot(x,x)+.05+.4*exp(-(t-TC)*2.)); }
+  return max(s,-1.6);
+}
+float gwH(vec2 x,float t){
+  float r=length(x), th=atan(x.y,x.x), u=t-r/CW, h;
+  float fade=smoothstep(0.,1.5,t)*(1.-smoothstep(TC+5.,TC+7.,t));
+  if(u<TC){ float o=Om(u); h=pow(o/O0,.667)*cos(2.*(Ph(u)-th)); }
+  else { float ud=u-TC, of=Om(TC*.9992); h=pow(of/O0,.667)*exp(-ud*1.1)*cos(2.*(Ph(TC*.9992)+of*1.25*ud-th)); }
+  return (.16*h/sqrt(r+.35))*fade*smoothstep(-3.,0.,u+2.);
+}
+float Hg(vec2 x,float t){ return gwH(x,t)+wells(x,t)*.55; }
 void main(){
   vec3 p=mix(aP0,aP1,uMix); vec3 n=mix(aN0,aN1,uMix); vK=mix(aK0,aK1,uMix);
+  if(uMode==1){
+    vec2 x=aP1.xy; float e=.03;
+    float h=Hg(x,uT), hx=Hg(x+vec2(e,0.),uT), hx0=Hg(x-vec2(e,0.),uT), hy=Hg(x+vec2(0.,e),uT), hy0=Hg(x-vec2(0.,e),uT);
+    n=normalize(vec3(-(hx-hx0)/(2.*e), -(hy-hy0)/(2.*e), 1.));
+    vK=(hx+hx0+hy+hy0-4.*h)/(e*e)*.05;
+    p=vec3(x*.62, h*.62);
+  }
   vec3 v=rotv(p); vN=rotv(n); vV=v;
   gl_Position=toClip(v);
 }`,
@@ -220,11 +248,13 @@ void main(){
       gl.bindVertexArray(vao);
       const u = surf.u;
       gl.uniform1f(u.uMix, mix);
+      gl.uniform1i(u.uMode, o.mode | 0);
+      gl.uniform1f(u.uT, o.t || 0);
       gl.uniform2f(u.uYP, o.yaw, o.pitch);
       gl.uniform2f(u.uRes, o.w, o.h);
       gl.uniform1f(u.uScale, Math.min(o.w, o.h) * 0.205 * o.zoom);
       gl.uniform1f(u.uCurv, o.curv ? 1 : 0);
-      const wire = o.style === "wire" || o.name === "flat";
+      const wire = o.style === "wire" || (o.name === "flat" && !o.mode);
       gl.enable(gl.BLEND);
       gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       if (!wire) {
