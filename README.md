@@ -16,6 +16,7 @@ Offline, dependency-free educational lab written in Greek. Drag to rotate, scrol
 
 - Shaded surfaces with Lambert lighting, or classic wireframe
 - **Gaussian curvature colouring** (K>0 coral, K<0 blue) computed numerically for every surface
+- **Parallel transport** on the sphere: a vector is carried around a geodesic triangle and returns rotated by exactly the angle excess (holonomy = curvature)
 - Expansion-history plot with milestones (first stars, today)
 - Shareable links: the full state (tab, sliders, preset) lives in the URL hash
 - PNG export of the current view

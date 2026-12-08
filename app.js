@@ -178,6 +178,62 @@ function mesh(name) {
   }
   return lines;
 }
+
+// Parallel transport of a tangent vector around the geodesic triangle on the sphere.
+// The vector comes back rotated by the angle excess — the holonomy that measures curvature.
+let ptOn = false,
+  ptShow = false,
+  ptT = 0;
+function rodrigues(v, k, ang) {
+  let c = Math.cos(ang),
+    sn = Math.sin(ang),
+    kv = cross(k, v),
+    d = dot(k, v) * (1 - c);
+  return [0, 1, 2].map((i) => v[i] * c + kv[i] * sn + k[i] * d);
+}
+function ptModel(tt) {
+  let s = val("side"),
+    th = Math.asin(Math.sqrt((1 - Math.cos(s)) / 1.5)),
+    V = [0, 1, 2].map((i) => norm([Math.sin(th) * Math.cos((i * TAU) / 3), Math.sin(th) * Math.sin((i * TAU) / 3), Math.cos(th)])),
+    k0 = norm(cross(V[0], V[1])),
+    v0 = rodrigues(cross(k0, V[0]), V[0], 0.7),
+    vec = v0,
+    out = null;
+  for (let e = 0; e < 3; e++) {
+    let P = V[e],
+      Q = V[(e + 1) % 3],
+      k = norm(cross(P, Q)),
+      tot = Math.acos(clamp(dot(P, Q), -1, 1)),
+      f = clamp(tt - e, 0, 1);
+    if (tt >= e && (!out || tt < e + 1 || e === 2)) out = { pos: rodrigues(P, k, f * tot), vec: rodrigues(vec, k, f * tot) };
+    vec = rodrigues(vec, k, tot);
+  }
+  let hol = Math.atan2(dot(V[0], cross(v0, vec)), dot(v0, vec));
+  return { ...out, v0, p0: V[0], hol };
+}
+function arrow(ctx, project, pos, vec, color, width) {
+  let R = 1.72,
+    a = pos.map((x) => x * R),
+    b = a.map((x, i) => x + vec[i] * 0.5),
+    c = a.map((x, i) => x + vec[i] * 0.38),
+    side = cross(pos, vec),
+    h1 = c.map((x, i) => x + side[i] * 0.07),
+    h2 = c.map((x, i) => x - side[i] * 0.07);
+  line(ctx, [project(a), project(b)], color, width);
+  line(ctx, [project(h1), project(b), project(h2)], color, width);
+}
+function drawTransport(ctx, project, w) {
+  if (!(tab === "geo" && geom === "sphere")) ptShow = ptOn = false;
+  $("ptBtn").classList.toggle("hidden", !(tab === "geo" && geom === "sphere"));
+  if (!ptShow) return;
+  let m = ptModel(ptT);
+  arrow(ctx, project, m.p0, m.v0, "rgba(255,255,255,.45)", 2);
+  arrow(ctx, project, m.pos, m.vec, "#ffffff", 3);
+  ctx.fillStyle = "#e8eefb";
+  ctx.font = "12px system-ui";
+  let end = ptModel(2.999);
+  ctx.fillText("Στροφή διανύσματος μετά τον κύκλο: " + fmt((end.hol * 180) / Math.PI, 1) + "° (= περίσσεια γωνιών)", 18, 62);
+}
 function size(canvas) {
   let r = canvas.getBoundingClientRect(),
     d = Math.min(devicePixelRatio || 1, 2);
@@ -328,6 +384,8 @@ function draw() {
   }
   let project = projection(w, h);
   if (tab === "geo" && geom === "hyper") {
+    $("ptBtn").classList.add("hidden");
+    ptShow = ptOn = false;
     hyperDisk(ctx, w, h);
     return;
   }
@@ -356,6 +414,7 @@ function draw() {
   if (renderStyle === "shaded" && name !== "flat") {
     drawShaded(ctx, project);
     if (tab === "geo") triangle(ctx, project);
+    drawTransport(ctx, project, w);
     return;
   }
   let lines = mesh(name).map((L) => L.map(project));
@@ -367,6 +426,7 @@ function draw() {
     line(ctx, P, "rgba(125,160,255," + clamp(0.42 + z * 0.16, 0.12, 0.87) + ")", 1);
   }
   if (tab === "geo") triangle(ctx, project);
+  drawTransport(ctx, project, w);
 }
 function plot(series, xMax, yMax, xLabel, yLabel, markers = []) {
   let [ctx, w, h] = size($("plot"));
@@ -612,6 +672,10 @@ function frame(t) {
   if (dirty) {
     dirty = false;
     update();
+  } else if (ptOn) {
+    ptT = Math.min(3, ptT + 0.011);
+    if (ptT >= 3) ptOn = false;
+    draw();
   } else if (rotating && !drag) {
     yaw += 0.006;
     draw();
@@ -673,3 +737,7 @@ $("share").onclick = () => {
   setTimeout(() => ($("share").textContent = "Κοινοποίηση"), 1500);
 };
 loadState();
+$("ptBtn").onclick = () => {
+  if (ptT >= 3) ptT = 0;
+  ptShow = ptOn = true;
+};
