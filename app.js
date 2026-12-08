@@ -135,7 +135,7 @@ function gaussK(fn, u, v, p) {
     F = dot(fu, fv),
     G = dot(fv, fv),
     den = E * G - F * F;
-  return den > 1e-9 ? (dot(n, fuu) * dot(n, fvv) - dot(n, fuv) ** 2) / (den * den) * den / den : 0;
+  return den > 1e-9 ? (dot(n, fuu) * dot(n, fvv) - dot(n, fuv) ** 2) / den : 0;
 }
 const PROPS = {
   torus: [0, "Ναι"], mobius: [0, "Όχι"], klein: [0, "Όχι"], helicoid: [1, "Ναι"], catenoid: [0, "Ναι"], saddle: [1, "Ναι"],
@@ -424,7 +424,7 @@ function projection(w, h) {
       Y = x * sin(yaw) + y * cos(yaw);
     let yy = Y * cos(pitch) - z * sin(pitch),
       zz = Y * sin(pitch) + z * cos(pitch),
-      s = Math.min(w, h) * 0.205 * zoom;
+      s = (Math.min(w, h) * 0.205 * zoom) / (1 - zz / 7);
     return [w / 2 + X * s, h / 2 + yy * s, zz];
   };
 }
@@ -621,8 +621,7 @@ function integral(a, C) {
   }
   return sum * C.tH;
 }
-function draw() {
-  let [ctx, w, h] = size($("view"));
+function background(ctx, w, h) {
   ctx.clearRect(0, 0, w, h);
   for (let [cx0, cy0, rr, col] of [
     [0.22, 0.3, 0.55, "88,101,242"],
@@ -638,6 +637,75 @@ function draw() {
   for (let [x, y, r] of stars) {
     ctx.fillStyle = "rgba(180,205,245," + (0.12 + r * 0.4) + ")";
     ctx.fillRect(x * w, y * h, r > 0.97 ? 2 : 1, r > 0.97 ? 2 : 1);
+  }
+}
+const surfaceName = () => (tab === "geo" ? geom : tab === "gravity" ? "gravity" : $("shape").value);
+function glMode() {
+  if (!GL.ok) return null;
+  if (tab === "lens") return "lens";
+  if (tab === "cosmo") return "pts";
+  if (tab === "geo" && geom === "hyper") return null;
+  return "surf";
+}
+function drawGL(mode, w, h) {
+  let [o, ow, oh] = size($("ov")),
+    project = projection(w, h);
+  o.clearRect(0, 0, ow, oh);
+  GL.canvas.style.visibility = "visible";
+  if (mode === "surf") {
+    let name = surfaceName();
+    GL.surface({
+      name,
+      fn: surfaces[name],
+      dom: DOMAINS[name],
+      p: tab === "gravity" ? val("mass") : val("shapeP"),
+      yaw,
+      pitch,
+      zoom,
+      w,
+      h,
+      curv: curvColor,
+      style: renderStyle,
+    });
+    if (tab === "geo") triangle(o, project);
+    drawTransport(o, project, w);
+    return;
+  }
+  $("ptBtn").classList.add("hidden");
+  $("tessBtn").classList.add("hidden");
+  if (mode === "lens") {
+    GL.lens({ yaw, pitch, zoom, mass: val("lensMass"), disk: $("disk").classList.contains("active"), scale: 0.6 });
+    o.fillStyle = "#a6bbd1";
+    o.font = "11px system-ui";
+    o.fillText("Σύρε για περιστροφή της κάμερας · κύλιση για zoom · γεωδαισιακές Schwarzschild ανά pixel", 18, 46);
+    return;
+  }
+  let C = cosm(),
+    f = clamp(Math.pow(C.a, 0.32), 0.07, 2.1);
+  if (!Number.isFinite(integral(C.a, C))) {
+    GL.points({ f: 0 });
+    o.fillStyle = "#ff8fa3";
+    o.font = "14px system-ui";
+    o.fillText("Μη προσβάσιμη περιοχή του μοντέλου", 15, 60);
+    return;
+  }
+  GL.points({ yaw, pitch, zoom, w, h, f });
+  o.fillStyle = "#a6bbd1";
+  o.font = "11px system-ui";
+  o.fillText("Συνκινούμενες θέσεις · οπτική κλίμακα a^0.32", 15, 45);
+}
+function draw() {
+  let [ctx, w, h] = size($("view"));
+  background(ctx, w, h);
+  let mode = glMode();
+  if (mode) {
+    drawGL(mode, w, h);
+    return;
+  }
+  if (GL.ok) {
+    GL.canvas.style.visibility = "hidden";
+    let [o, ow, oh] = size($("ov"));
+    o.clearRect(0, 0, ow, oh);
   }
   let project = projection(w, h);
   if (tab === "lens") {
@@ -867,7 +935,7 @@ function switchTab(n) {
     math: "MATHEMATICAL MANIFOLDS",
     cosmo: "COSMIC EXPANSION / COMOVING POINTS",
     gravity: "FLAMM PARABOLOID",
-    lens: "GRAVITATIONAL LENSING",
+    lens: "SCHWARZSCHILD RAY TRACING",
   }[n];
   $("plotPanel").classList.toggle("hidden", n === "math" || n === "gravity" || n === "lens");
   $("styleRow").classList.toggle("hidden", n === "cosmo" || n === "lens");
@@ -947,6 +1015,7 @@ cv.addEventListener(
   { passive: false },
 );
 window.addEventListener("resize", () => (dirty = true));
+let lastLens = 0;
 function frame(t) {
   if (playing && t - last > 100) {
     let v = val("a") + 0.025;
@@ -963,9 +1032,12 @@ function frame(t) {
     dirty = false;
     update();
   } else if (tab === "lens") {
-    if (!drag && rotating) yaw += 0.004;
-    draw();
-  } else if (morphing()) {
+    if (t - lastLens > 33) {
+      lastLens = t;
+      if (!drag && rotating) yaw += 0.004;
+      draw();
+    }
+  } else if (morphing() || (GL.ok && GL.morphing())) {
     draw();
   } else if (ptOn) {
     ptT = Math.min(3, ptT + 0.011);
@@ -1017,7 +1089,15 @@ document.querySelectorAll("input,select,[data-geom],[data-preset],#reset").forEa
 document.querySelectorAll("#tabs button").forEach((b) => b.addEventListener("click", () => setTimeout(saveState, 0)));
 $("shot").onclick = () => {
   draw();
-  $("view").toBlob((blob) => {
+  let src = $("view"),
+    out = document.createElement("canvas");
+  out.width = src.width;
+  out.height = src.height;
+  let oc = out.getContext("2d");
+  oc.drawImage(src, 0, 0);
+  if (GL.ok && GL.canvas.style.visibility !== "hidden") oc.drawImage(GL.canvas, 0, 0, out.width, out.height);
+  oc.drawImage($("ov"), 0, 0, out.width, out.height);
+  out.toBlob((blob) => {
     let a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
     a.download = "manifold-" + tab + ".png";
