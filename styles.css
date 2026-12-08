@@ -115,3 +115,31 @@ footer p { margin: 0; max-width: 720px; }
   .panel { padding: 16px; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; scroll-behavior: auto !important; } }
+
+/* Polish v3 */
+body::before { content: ""; position: fixed; inset: -20%; z-index: -1; pointer-events: none;
+  background: radial-gradient(500px 360px at 15% 20%, rgba(125,160,255,.12), transparent 70%),
+              radial-gradient(520px 380px at 88% 60%, rgba(255,143,163,.08), transparent 70%),
+              radial-gradient(460px 340px at 50% 100%, rgba(196,181,253,.09), transparent 70%);
+  animation: drift 26s ease-in-out infinite alternate; }
+@keyframes drift { from { transform: translate3d(-2%, -1%, 0) scale(1); } to { transform: translate3d(2%, 2%, 0) scale(1.06); } }
+.panel { background: linear-gradient(180deg, rgba(19,28,48,.72), rgba(14,21,36,.82)); backdrop-filter: blur(8px); box-shadow: 0 10px 40px -18px rgba(0,0,0,.7); }
+.stage { box-shadow: 0 0 0 1px rgba(125,160,255,.12), 0 20px 60px -20px rgba(70,100,220,.35); }
+section:not(.hidden):not(.hero):not(.cards):not(.bottom) { animation: fadeUp .35s ease both; }
+@keyframes fadeUp { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+button { position: relative; }
+button:active { transform: translateY(1px) scale(.985); }
+button.good { border-color: #5eead4; color: #5eead4; background: rgba(94,234,212,.12); }
+button.bad { border-color: #ff8fa3; color: #ff8fa3; background: rgba(255,143,163,.1); }
+button:disabled { cursor: default; opacity: .9; }
+.eyebrow::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 10px var(--accent); animation: pulse 2.4s infinite; }
+@keyframes pulse { 50% { opacity: .35; } }
+h1 em { background-size: 200% 100%; animation: shimmer 8s linear infinite; }
+@keyframes shimmer { to { background-position: 200% 0; } }
+.chip:hover, .card:hover { border-color: var(--line-strong); transform: translateY(-2px); }
+.chip, .card { transition: .2s; }
+.stat { transition: border-color .2s; }
+.stat:hover { border-color: var(--accent); }
+kbd { font: 11px var(--mono); border: 1px solid var(--line-strong); border-bottom-width: 2px; border-radius: 5px; padding: 1px 6px; color: var(--text); background: var(--surface-2); }
+#quiz h3 { font-size: 16px; margin: 6px 0 4px; }
+::-webkit-scrollbar { width: 10px; } ::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 8px; }

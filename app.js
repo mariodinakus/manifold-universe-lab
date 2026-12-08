@@ -38,12 +38,46 @@ const surfaces = {
   helicoid: (u, v, p) => [v * cos(u), v * sin(u), p * u * 0.25],
   catenoid: (u, v, p) => [0.65 * p * Math.cosh(v) * cos(u), 0.65 * p * Math.cosh(v) * sin(u), 0.65 * p * v],
   wave: (u, v, p) => [u, v, 0.35 * p * sin(3 * u) * cos(3 * v)],
+  pseudo: (u, v) => {
+    let q = 1 / Math.cosh(v);
+    return [1.5 * q * cos(u), 1.5 * q * sin(u), 1.5 * (v - Math.tanh(v)) - 1.6];
+  },
+  knot: (u, v, p) => {
+    let c = (t) => [0.45 * (sin(t) + 2 * sin(2 * t)), 0.45 * (cos(t) - 2 * cos(2 * t)), -0.45 * sin(3 * t)],
+      e = 1e-3,
+      a = c(u),
+      b = c(u + e),
+      d = c(u - e),
+      T = norm(sub(b, d)),
+      acc = [0, 1, 2].map((i) => b[i] - 2 * a[i] + d[i]),
+      N = norm(sub(acc, T.map((x) => x * dot(acc, T)))),
+      B = cross(T, N),
+      r = 0.2 * p;
+    return [0, 1, 2].map((i) => a[i] + r * (cos(v) * N[i] + sin(v) * B[i]));
+  },
+  enneper: (u, v, p) => [
+    0.7 * p * (u - u ** 3 / 3 + u * v * v),
+    0.7 * p * (v - v ** 3 / 3 + v * u * u),
+    0.7 * p * (u * u - v * v),
+  ],
   gravity: (u, v, p) => {
     let r = p + v * v;
     return [r * cos(u), r * sin(u), 2 * Math.sqrt(p * (r - p))];
   },
 };
 const info = {
+  pseudo: [
+    "x=sech v cos u; y=sech v sin u; z=v−tanh v",
+    "Ψευδοσφαίρα (tractricoid): σταθερή αρνητική καμπυλότητα K=−1 — τοπικό μοντέλο υπερβολικής γεωμετρίας. Έχει ανώμαλη ακμή στο στόμιο.",
+  ],
+  knot: [
+    "c(u)=(sin u+2 sin 2u, cos u−2 cos 2u, −sin 3u)",
+    "Σωληνωτή περιοχή τριφυλλικού κόμβου: ένας ενσωματωμένος τόρος του οποίου ο άξονας δεν λύνεται στον R³.",
+  ],
+  enneper: [
+    "x=u−u³/3+uv²; y=v−v³/3+vu²; z=u²−v²",
+    "Ελάχιστη επιφάνεια (μέση καμπυλότητα H=0) με αυτοτομές για μεγάλες τιμές των u, v.",
+  ],
   torus: [
     "x=(R+r cos v)cos u; y=(R+r cos v)sin u; z=r sin v",
     "Συμπαγής επιφάνεια χωρίς σύνορο. Ένας επίπεδος τόρος έχει περιοδικά όρια· ο εμβυθισμένος τόρος εδώ δεν έχει παντού μηδενική καμπυλότητα.",
@@ -73,6 +107,9 @@ const DOMAINS = {
   helicoid: [-TAU, TAU, -1.5, 1.5],
   catenoid: [0, TAU, -1.5, 1.5],
   gravity: [0, TAU, 0, 1.4],
+  pseudo: [0, TAU, 0.12, 3.2],
+  knot: [0, TAU, 0, TAU],
+  enneper: [-1.2, 1.2, -1.2, 1.2],
 };
 let renderStyle = "shaded",
   curvColor = false;
@@ -100,13 +137,24 @@ function gaussK(fn, u, v, p) {
     den = E * G - F * F;
   return den > 1e-9 ? (dot(n, fuu) * dot(n, fvv) - dot(n, fuv) ** 2) / (den * den) * den / den : 0;
 }
-let quadCache = { key: "", quads: [] };
+const PROPS = {
+  torus: [0, "Ναι"], mobius: [0, "Όχι"], klein: [0, "Όχι"], helicoid: [1, "Ναι"], catenoid: [0, "Ναι"], saddle: [1, "Ναι"],
+  sphere: [2, "Ναι"], wave: [1, "Ναι"], pseudo: [0, "Ναι"], knot: [0, "Ναι"], enneper: [1, "Ναι"],
+};
+let quadCache = { key: "", name: "", quads: [] },
+  prevQuads = null,
+  morphStart = 0;
+const morphing = () => prevQuads !== null && performance.now() - morphStart < 700;
 function quads(name) {
   let p = tab === "gravity" ? val("mass") : val("shapeP"),
     key = name + p,
     NU = 32,
     NV = 72;
   if (quadCache.key === key) return quadCache.quads;
+  if (quadCache.name !== name && quadCache.quads.length) {
+    prevQuads = quadCache.quads;
+    morphStart = performance.now();
+  }
   let fn = surfaces[name],
     [a, b, c, d] = DOMAINS[name],
     G = [];
@@ -121,7 +169,7 @@ function quads(name) {
         vc = c + ((d - c) * (j + 0.5)) / NV;
       out.push({ p: [G[i][j], G[i + 1][j], G[i + 1][j + 1], G[i][j + 1]], K: gaussK(fn, uc, vc, p) });
     }
-  quadCache = { key, quads: out };
+  quadCache = { key, name, quads: out };
   return out;
 }
 function drawShaded(ctx, project) {
@@ -132,7 +180,14 @@ function drawShaded(ctx, project) {
     sp = Math.sin(pitch),
     light = norm([-0.4, -0.5, 0.8]),
     list = [];
-  for (let q of quads(name)) {
+  let list0 = quads(name),
+    mt = prevQuads ? clamp((performance.now() - morphStart) / 650, 0, 1) : 1,
+    ez = mt * mt * (3 - 2 * mt);
+  if (mt >= 1) prevQuads = null;
+  for (let qi = 0; qi < list0.length; qi++) {
+    let q0 = list0[qi],
+      pq = prevQuads && prevQuads[qi],
+      q = pq ? { p: q0.p.map((pt, k) => pt.map((x, i) => pq.p[k][i] + (x - pq.p[k][i]) * ez)), K: pq.K + (q0.K - pq.K) * ez } : q0;
     let P = q.p.map(project),
       nw = norm(cross(sub(q.p[1], q.p[0]), sub(q.p[3], q.p[0]))),
       X = nw[0] * cy - nw[1] * sy,
@@ -225,6 +280,7 @@ function arrow(ctx, project, pos, vec, color, width) {
 function drawTransport(ctx, project, w) {
   if (!(tab === "geo" && geom === "sphere")) ptShow = ptOn = false;
   $("ptBtn").classList.toggle("hidden", !(tab === "geo" && geom === "sphere"));
+  $("tessBtn").classList.add("hidden");
   if (!ptShow) return;
   let m = ptModel(ptT);
   arrow(ctx, project, m.p0, m.v0, "rgba(255,255,255,.45)", 2);
@@ -233,6 +289,123 @@ function drawTransport(ctx, project, w) {
   ctx.font = "12px system-ui";
   let end = ptModel(2.999);
   ctx.fillText("Στροφή διανύσματος μετά τον κύκλο: " + fmt((end.hol * 180) / Math.PI, 1) + "° (= περίσσεια γωνιών)", 18, 62);
+}
+// Gravitational lensing by a Schwarzschild black hole (thin-lens approximation, procedural sky)
+const lensBuf = document.createElement("canvas");
+let lensImg = null;
+function hash2(ix, iy) {
+  let n = (Math.imul(ix, 374761393) + Math.imul(iy, 668265263)) | 0;
+  n = Math.imul(n ^ (n >>> 13), 1274126177);
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+}
+function skyAt(sx, sy) {
+  const cell = 7;
+  let ix = Math.floor(sx / cell),
+    iy = Math.floor(sy / cell),
+    fx = sx / cell - ix,
+    fy = sy / cell - iy,
+    r = 0,
+    g = 0,
+    b = 0,
+    band = Math.pow(0.5 + 0.5 * Math.sin(sx * 0.018 + 2.2 * Math.sin(sy * 0.021)), 3);
+  r = 8 + 34 * band;
+  g = 12 + 26 * band;
+  b = 26 + 64 * band;
+  for (let dx = -1; dx <= 0; dx++)
+    for (let dy = -1; dy <= 0; dy++) {
+      let h1 = hash2(ix + dx, iy + dy);
+      if (h1 < 0.88) continue;
+      let px = hash2(ix + dx + 91, iy + dy) + dx,
+        py = hash2(ix + dx, iy + dy + 57) + dy,
+        d2 = (fx - px) ** 2 + (fy - py) ** 2,
+        k = ((h1 - 0.88) / 0.12) ** 1.5 * Math.exp(-d2 * 70) * 330,
+        warm = hash2(ix + dx + 5, iy + dy + 9);
+      r += k * (0.7 + 0.3 * warm);
+      g += k * (0.8 + 0.1 * warm);
+      b += k;
+    }
+  return [r, g, b];
+}
+function drawLens(ctx, w, h) {
+  let bw = 300,
+    bh = Math.max(80, Math.round((300 * h) / w));
+  if (lensBuf.width !== bw || lensBuf.height !== bh) {
+    lensBuf.width = bw;
+    lensBuf.height = bh;
+    lensImg = lensBuf.getContext("2d").createImageData(bw, bh);
+  }
+  let M = val("lensMass"),
+    rs = 0.05 * bw * M,
+    shadow = 2.6 * rs,
+    tE2 = shadow * shadow * 1.55,
+    t = performance.now() * 0.012,
+    data = lensImg.data;
+  for (let y = 0; y < bh; y++)
+    for (let x = 0; x < bw; x++) {
+      let dx = x - bw / 2,
+        dy = y - bh / 2,
+        rr2 = dx * dx + dy * dy,
+        rr = Math.sqrt(rr2),
+        o = (y * bw + x) * 4;
+      if (rr < shadow) {
+        let e = Math.max(0, 1 - (shadow - rr) / (shadow * 0.08));
+        data[o] = 4 + 90 * e * e;
+        data[o + 1] = 4 + 70 * e * e;
+        data[o + 2] = 10 + 140 * e * e;
+        data[o + 3] = 255;
+        continue;
+      }
+      let k = tE2 / rr2,
+        sx = dx - dx * k + yaw * 90 + t,
+        sy = dy - dy * k + pitch * 90,
+        c = skyAt(sx, sy),
+        ring = 1 / (1 + ((rr - shadow * 1.18) / (shadow * 0.07)) ** 2);
+      data[o] = Math.min(255, c[0] + ring * 95);
+      data[o + 1] = Math.min(255, c[1] + ring * 110);
+      data[o + 2] = Math.min(255, c[2] + ring * 170);
+      data[o + 3] = 255;
+    }
+  lensBuf.getContext("2d").putImageData(lensImg, 0, 0);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(lensBuf, 0, 0, w, h);
+  if ($("disk").classList.contains("active")) {
+    let sc = w / bw,
+      cx = w / 2,
+      cy = h / 2,
+      R = shadow * sc,
+      ro = R * 2.5;
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+    ctx.translate(cx, cy);
+    // lensed halo of the far side of the disk, bent over and under the hole
+    let hg = ctx.createRadialGradient(0, 0, R * 1.02, 0, 0, R * 1.5);
+    hg.addColorStop(0, "rgba(196,181,253,.55)");
+    hg.addColorStop(0.4, "rgba(255,143,163,.28)");
+    hg.addColorStop(1, "rgba(125,160,255,0)");
+    ctx.fillStyle = hg;
+    ctx.beginPath();
+    ctx.arc(0, 0, R * 1.5, 0, TAU);
+    ctx.arc(0, 0, R * 1.02, 0, TAU, true);
+    ctx.fill();
+    // near-side disk ellipse
+    let dg = ctx.createLinearGradient(-ro, 0, ro, 0);
+    dg.addColorStop(0, "rgba(255,143,163,.05)");
+    dg.addColorStop(0.35, "rgba(196,181,253,.55)");
+    dg.addColorStop(0.5, "rgba(255,255,255,.75)");
+    dg.addColorStop(0.7, "rgba(125,160,255,.6)");
+    dg.addColorStop(1, "rgba(125,160,255,.05)");
+    ctx.rotate(-0.12);
+    ctx.fillStyle = dg;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, ro, ro * 0.16, 0, 0, TAU);
+    ctx.ellipse(0, 0, R * 1.05, R * 0.17, 0, 0, TAU, true);
+    ctx.fill("evenodd");
+    ctx.restore();
+  }
+  ctx.fillStyle = "#a6bbd1";
+  ctx.font = "11px system-ui";
+  ctx.fillText("Σύρε για να μετακινήσεις τον ουρανό · σκιά ≈ 2.6 rₛ", 18, 46);
 }
 function size(canvas) {
   let r = canvas.getBoundingClientRect(),
@@ -306,6 +479,78 @@ function triangle(ctx, project) {
     line(ctx, L, "#ff8fa3", 2.5);
   }
 }
+let tessOn = true;
+function geoArcPts(a, b, n = 20) {
+  let det = a[0] * b[1] - a[1] * b[0];
+  if (Math.abs(det) < 1e-7) return [a, b];
+  let A = (1 + a[0] ** 2 + a[1] ** 2) / 2,
+    B = (1 + b[0] ** 2 + b[1] ** 2) / 2,
+    x = (A * b[1] - B * a[1]) / det,
+    y = (a[0] * B - b[0] * A) / det,
+    r = Math.sqrt(Math.max(0, x * x + y * y - 1)),
+    p = Math.atan2(a[1] - y, a[0] - x),
+    q = Math.atan2(b[1] - y, b[0] - x),
+    d = ((q - p + Math.PI * 3) % TAU) - Math.PI,
+    L = [];
+  for (let i = 0; i <= n; i++) L.push([x + r * cos(p + (d * i) / n), y + r * sin(p + (d * i) / n)]);
+  return L;
+}
+// Regular {7,3} tessellation of the Poincaré disk by repeated reflection across edge geodesics
+function tessellation(depth = 3) {
+  const P = 7,
+    Q = 3,
+    Rh = Math.acosh(cos(Math.PI / Q) / sin(Math.PI / P)),
+    r0 = Math.tanh(Rh / 2);
+  let base = Array.from({ length: P }, (_, k) => [r0 * cos((k * TAU) / P + yaw), r0 * sin((k * TAU) / P + yaw)]),
+    seen = [],
+    polys = [],
+    queue = [[base, 0]];
+  const cen = (v) => [v.reduce((s, p) => s + p[0], 0) / P, v.reduce((s, p) => s + p[1], 0) / P],
+    isSeen = (c) => seen.some((o) => Math.hypot(o[0] - c[0], o[1] - c[1]) < 0.16 * (1 - (c[0] * c[0] + c[1] * c[1])) + 1e-5);
+  seen.push(cen(base));
+  while (queue.length) {
+    let [v, dpt] = queue.shift();
+    polys.push([v, dpt]);
+    if (dpt >= depth) continue;
+    for (let i = 0; i < P; i++) {
+      let a = v[i],
+        b = v[(i + 1) % P],
+        det = a[0] * b[1] - a[1] * b[0];
+      if (Math.abs(det) < 1e-7) continue;
+      let A = (1 + a[0] ** 2 + a[1] ** 2) / 2,
+        B = (1 + b[0] ** 2 + b[1] ** 2) / 2,
+        cx = (A * b[1] - B * a[1]) / det,
+        cy = (a[0] * B - b[0] * A) / det,
+        rho2 = cx * cx + cy * cy - 1,
+        nv = v.map(([x, y]) => {
+          let dx = x - cx,
+            dy = y - cy,
+            k = rho2 / (dx * dx + dy * dy);
+          return [cx + dx * k, cy + dy * k];
+        }),
+        cn = cen(nv);
+      if (nv.some(([x, y]) => x * x + y * y > 0.992) || isSeen(cn)) continue;
+      seen.push(cn);
+      queue.push([nv, dpt + 1]);
+    }
+  }
+  return polys;
+}
+function drawTessellation(ctx, R) {
+  const fills = ["125,160,255", "196,181,253", "255,143,163", "94,234,212"];
+  for (let [v, d] of tessellation(4)) {
+    let path = [];
+    for (let i = 0; i < v.length; i++) path.push(...geoArcPts(v[i], v[(i + 1) % v.length], 14));
+    ctx.beginPath();
+    path.forEach(([x, y], i) => (i ? ctx.lineTo(x * R, y * R) : ctx.moveTo(x * R, y * R)));
+    ctx.closePath();
+    ctx.fillStyle = `rgba(${fills[d % fills.length]},${Math.max(0.07, 0.24 - d * 0.04)})`;
+    ctx.fill();
+    ctx.strokeStyle = "rgba(180,200,255,.5)";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
+}
 function hyperDisk(ctx, w, h) {
   let R = Math.min(w, h) * 0.36 * zoom,
     cx = w / 2,
@@ -317,6 +562,7 @@ function hyperDisk(ctx, w, h) {
   ctx.beginPath();
   ctx.arc(0, 0, R, 0, TAU);
   ctx.stroke();
+  if (tessOn) drawTessellation(ctx, R);
   function arc(a, b, color, width) {
     let det = a[0] * b[1] - a[1] * b[0];
     if (Math.abs(det) < 1e-6) {
@@ -338,7 +584,7 @@ function hyperDisk(ctx, w, h) {
     }
     line(ctx, L, color, width);
   }
-  for (let i = 0; i < 18; i++) {
+  for (let i = 0; i < (tessOn ? 0 : 18); i++) {
     let p = (i * TAU) / 18 + yaw;
     for (let j of [4, 7])
       arc([cos(p), sin(p)], [cos(p + (j * TAU) / 18), sin(p + (j * TAU) / 18)], "rgba(125,160,255,.17)", 1);
@@ -378,13 +624,29 @@ function integral(a, C) {
 function draw() {
   let [ctx, w, h] = size($("view"));
   ctx.clearRect(0, 0, w, h);
+  for (let [cx0, cy0, rr, col] of [
+    [0.22, 0.3, 0.55, "88,101,242"],
+    [0.82, 0.72, 0.5, "255,143,163"],
+    [0.5, 0.05, 0.45, "196,181,253"],
+  ]) {
+    let g = ctx.createRadialGradient(w * cx0, h * cy0, 0, w * cx0, h * cy0, w * rr);
+    g.addColorStop(0, `rgba(${col},.13)`);
+    g.addColorStop(1, `rgba(${col},0)`);
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, w, h);
+  }
   for (let [x, y, r] of stars) {
     ctx.fillStyle = "rgba(180,205,245," + (0.12 + r * 0.4) + ")";
     ctx.fillRect(x * w, y * h, r > 0.97 ? 2 : 1, r > 0.97 ? 2 : 1);
   }
   let project = projection(w, h);
+  if (tab === "lens") {
+    drawLens(ctx, w, h);
+    return;
+  }
   if (tab === "geo" && geom === "hyper") {
     $("ptBtn").classList.add("hidden");
+    $("tessBtn").classList.remove("hidden");
     ptShow = ptOn = false;
     hyperDisk(ctx, w, h);
     return;
@@ -488,6 +750,9 @@ function stats(id, values) {
     }),
   );
 }
+function epochName(z) {
+  return z > 1200 ? "Πλάσμα · ακτινοβολία" : z > 900 ? "Ανασύνδεση · CMB" : z > 30 ? "Σκοτεινοί αιώνες" : z > 6 ? "Κοσμική αυγή" : z > 0.5 ? "Εποχή γαλαξιών" : z > -0.05 ? "Σήμερα" : "Μακρινό μέλλον";
+}
 function update() {
   if (tab === "geo") {
     let s = val("side"),
@@ -525,12 +790,33 @@ function update() {
   }
   if (tab === "math") {
     let n = $("shape").value;
-    $("shapeP").disabled = ["sphere", "saddle"].includes(n);
+    $("shapeP").disabled = ["sphere", "saddle", "pseudo"].includes(n);
     $("shapeV").textContent = $("shapeP").disabled ? "σταθερή" : fmt(val("shapeP"));
     $("mathEq").textContent = info[n][0];
     $("mathNote").textContent = info[n][1];
+    let Ks = quads(n)
+        .map((q) => q.K)
+        .filter(Number.isFinite)
+        .sort((a, b) => a - b),
+      q = (f) => Ks[Math.floor(f * (Ks.length - 1))] ?? 0;
+    stats("mathStats", [
+      ["Χαρακτηριστική Euler χ", PROPS[n][0]],
+      ["Προσανατολίσιμη", PROPS[n][1]],
+      ["K min (2%)", fmt(q(0.02), 2)],
+      ["K max (98%)", fmt(q(0.98), 2)],
+    ]);
   }
   if (tab === "gravity") $("massV").textContent = fmt(val("mass"));
+  if (tab === "lens") {
+    let M = val("lensMass");
+    $("lensV").textContent = fmt(M, 2) + " ×10⁶ M☉";
+    stats("lensStats", [
+      ["rₛ = 2GM/c²", fmt(2.953 * M, 2) + "×10⁶ km"],
+      ["Σκιά b = 2.6 rₛ", fmt(2.598 * 2.953 * M, 1) + "×10⁶ km"],
+      ["Φωτονιακή σφαίρα", "1.5 rₛ"],
+      ["ISCO", "3 rₛ"],
+    ]);
+  }
   if (tab === "cosmo") {
     let C = cosm(),
       t = integral(C.a, C),
@@ -542,6 +828,8 @@ function update() {
       ["Ηλικία (Gyr)", fmt(t)],
       ["H(a) km/s/Mpc", fmt(e > 0 && Number.isFinite(t) ? C.H * Math.sqrt(e) : NaN)],
       ["Redshift z", fmt(1 / C.a - 1)],
+      ["Εποχή", epochName(1 / C.a - 1)],
+      ["Σχέση με σήμερα", fmt(C.a, 3) + "× μέγεθος"],
     ]);
     $("cosNote").textContent = !Number.isFinite(t)
       ? "Μη προσβάσιμη περιοχή του κλάδου διαστολής από Big Bang (H²≤0)."
@@ -573,14 +861,16 @@ function switchTab(n) {
   else $("curvLegend").classList.toggle("hidden", !curvColor);
   tab = n;
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === n));
-  for (let id of ["geo", "math", "cosmo", "gravity"]) $(id).classList.toggle("hidden", id !== n);
+  for (let id of ["geo", "math", "cosmo", "gravity", "lens"]) $(id).classList.toggle("hidden", id !== n);
   $("stageTitle").textContent = {
     geo: "SPATIAL GEOMETRY",
     math: "MATHEMATICAL MANIFOLDS",
     cosmo: "COSMIC EXPANSION / COMOVING POINTS",
     gravity: "FLAMM PARABOLOID",
+    lens: "GRAVITATIONAL LENSING",
   }[n];
-  $("plotPanel").classList.toggle("hidden", n === "math" || n === "gravity");
+  $("plotPanel").classList.toggle("hidden", n === "math" || n === "gravity" || n === "lens");
+  $("styleRow").classList.toggle("hidden", n === "cosmo" || n === "lens");
   $("plotTitle").textContent = n === "cosmo" ? "Ιστορία της διαστολής" : "Εργαστήριο τριγώνων";
   $("plotDesc").textContent =
     n === "cosmo"
@@ -672,6 +962,11 @@ function frame(t) {
   if (dirty) {
     dirty = false;
     update();
+  } else if (tab === "lens") {
+    if (!drag && rotating) yaw += 0.004;
+    draw();
+  } else if (morphing()) {
+    draw();
   } else if (ptOn) {
     ptT = Math.min(3, ptT + 0.011);
     if (ptT >= 3) ptOn = false;
@@ -701,7 +996,7 @@ $("curv").onclick = () => {
 };
 
 // Shareable state in the URL hash + PNG export
-const STATE_IDS = ["side", "shape", "shapeP", "h", "m", "l", "a", "mass"];
+const STATE_IDS = ["side", "shape", "shapeP", "h", "m", "l", "a", "mass", "lensMass"];
 function saveState() {
   let q = new URLSearchParams({ tab, geom });
   for (let id of STATE_IDS) q.set(id, $(id).value);
@@ -715,7 +1010,7 @@ function loadState() {
     geom = q.get("geom");
     document.querySelectorAll("[data-geom]").forEach((x) => x.classList.toggle("active", x.dataset.geom === geom));
   }
-  if (["geo", "math", "cosmo", "gravity"].includes(q.get("tab"))) switchTab(q.get("tab"));
+  if (["geo", "math", "cosmo", "gravity", "lens"].includes(q.get("tab"))) switchTab(q.get("tab"));
   dirty = true;
 }
 document.querySelectorAll("input,select,[data-geom],[data-preset],#reset").forEach((x) => x.addEventListener(x.matches("input,select") ? "input" : "click", () => setTimeout(saveState, 0)));
@@ -741,3 +1036,86 @@ $("ptBtn").onclick = () => {
   if (ptT >= 3) ptT = 0;
   ptShow = ptOn = true;
 };
+
+document.querySelectorAll("[data-epoch]").forEach(
+  (b) =>
+    (b.onclick = () => {
+      $("a").value = b.dataset.epoch;
+      dirty = true;
+      saveState();
+    }),
+);
+$("tessBtn").onclick = () => {
+  tessOn = !tessOn;
+  $("tessBtn").classList.toggle("active", tessOn);
+  dirty = true;
+};
+$("disk").onclick = () => {
+  $("disk").classList.toggle("active");
+  dirty = true;
+};
+
+// Quiz
+const QUIZ = [
+  ["Το άθροισμα των γωνιών ενός γεωδαισιακού τριγώνου σε σφαίρα είναι…", ["μεγαλύτερο από 180°", "ακριβώς 180°", "μικρότερο από 180°"], 0],
+  ["Ποια επιφάνεια ΔΕΝ είναι προσανατολίσιμη;", ["Τόρος", "Λωρίδα Möbius", "Σφαίρα"], 1],
+  ["Πού βρίσκεται η φωτονιακή σφαίρα μιας μαύρης τρύπας Schwarzschild;", ["1.5 rₛ", "1 rₛ", "3 rₛ"], 0],
+  ["Η ψευδοσφαίρα έχει σταθερή…", ["θετική καμπυλότητα", "αρνητική καμπυλότητα", "μηδενική καμπυλότητα"], 1],
+  ["Παράλληλη μεταφορά διανύσματος σε κλειστό τρίγωνο στη σφαίρα το στρέφει κατά…", ["0°", "180°", "την περίσσεια γωνιών"], 2],
+  ["Σε ένα σύμπαν με Ω_m+Ω_Λ>1 η χωρική γεωμετρία είναι…", ["σφαιρική", "υπερβολική", "επίπεδη"], 0],
+];
+let quizI = 0,
+  quizScore = 0;
+function quizRender() {
+  let box = $("quizBody");
+  if (quizI >= QUIZ.length) {
+    box.replaceChildren(Object.assign(document.createElement("p"), { textContent: `Σκορ: ${quizScore}/${QUIZ.length} ${quizScore >= 5 ? "🔥 παίζεις μπάλα!" : quizScore >= 3 ? "👌 καλό" : "↻ ξαναδοκίμασε"}` }));
+    let again = document.createElement("button");
+    again.textContent = "Από την αρχή";
+    again.onclick = () => ((quizI = quizScore = 0), quizRender());
+    box.append(again);
+    return;
+  }
+  let [q, opts, ok] = QUIZ[quizI],
+    h = document.createElement("h3"),
+    row = document.createElement("div"),
+    fb = document.createElement("p");
+  h.textContent = `${quizI + 1}/${QUIZ.length} · ${q}`;
+  row.className = "buttons";
+  opts.forEach((t, i) => {
+    let b = document.createElement("button");
+    b.textContent = t;
+    b.onclick = () => {
+      row.querySelectorAll("button").forEach((x, j) => {
+        x.disabled = true;
+        if (j === ok) x.classList.add("good");
+        else if (j === i) x.classList.add("bad");
+      });
+      if (i === ok) quizScore++;
+      fb.textContent = i === ok ? "Σωστά ✓" : "Λάθος — η σωστή είναι η πράσινη.";
+      let nx = document.createElement("button");
+      nx.textContent = quizI + 1 < QUIZ.length ? "Επόμενη →" : "Αποτέλεσμα";
+      nx.onclick = () => (quizI++, quizRender());
+      row.append(nx);
+    };
+    row.append(b);
+  });
+  box.replaceChildren(h, row, fb);
+}
+quizRender();
+
+// Keyboard shortcuts
+addEventListener("keydown", (e) => {
+  if (e.metaKey || e.ctrlKey || e.altKey || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
+  let tabs = ["geo", "math", "cosmo", "gravity", "lens"];
+  if (e.key >= "1" && e.key <= "5") switchTab(tabs[e.key - 1]), saveState();
+  else if (e.key === " ") {
+    e.preventDefault();
+    if (tab === "cosmo") $("play").click();
+    else if (tab === "geo" && geom === "sphere") $("ptBtn").click();
+  } else if (e.key === "r") $("rotate").click();
+  else if (e.key === "+" || e.key === "=") $("plus").click();
+  else if (e.key === "-") $("minus").click();
+  else if (e.key === "k") $("curv").click();
+  else if (e.key === "w") document.querySelector(`[data-style=${renderStyle === "wire" ? "shaded" : "wire"}]`).click();
+});

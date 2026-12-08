@@ -17,6 +17,11 @@ Offline, dependency-free educational lab written in Greek. Drag to rotate, scrol
 - Shaded surfaces with Lambert lighting, or classic wireframe
 - **Gaussian curvature colouring** (K>0 coral, K<0 blue) computed numerically for every surface
 - **Parallel transport** on the sphere: a vector is carried around a geodesic triangle and returns rotated by exactly the angle excess (holonomy = curvature)
+- **{7,3} hyperbolic tessellation** of the Poincaré disk (Escher-style, built by reflecting across edge geodesics)
+- **Gravitational lensing**: black hole with shadow, Einstein ring, lensed procedural sky and accretion disk (thin-lens approximation)
+- 11 surfaces incl. pseudosphere (K=−1), trefoil knot tube and Enneper; smooth morphing between surfaces; Euler characteristic, orientability and K range per surface
+- Cosmic epoch jump buttons (CMB, first stars, z=1, future) with epoch labels
+- Quiz and keyboard shortcuts (`1`–`5`, `Space`, `R`, `K`, `W`, `+`/`-`)
 - Expansion-history plot with milestones (first stars, today)
 - Shareable links: the full state (tab, sliders, preset) lives in the URL hash
 - PNG export of the current view
@@ -26,9 +31,10 @@ Offline, dependency-free educational lab written in Greek. Drag to rotate, scrol
 | # | Module | What it shows |
 |---|--------|---------------|
 | 01 | Spatial geometry | Euclidean, spherical and Poincaré-disk geometry; geodesic triangles and angle sums |
-| 02 | Mathematical surfaces | Torus, Möbius strip, Klein bottle immersion, helicoid, catenoid, saddle, sphere, wave |
+| 02 | Mathematical surfaces | Torus, Möbius, Klein bottle, helicoid, catenoid, saddle, sphere, wave, pseudosphere, trefoil knot, Enneper |
 | 03 | FLRW cosmology | Friedmann equation with Λ — H₀, Ωₘ, ΩΛ presets (ΛCDM, open, closed, matter) and a(t) plot |
 | 04 | Schwarzschild | Flamm paraboloid, exterior region only |
+| 05 | Black hole | Gravitational lensing, shadow (≈2.6 rₛ), photon sphere, accretion disk |
 
 ## Run
 
@@ -53,7 +59,7 @@ favicon.svg
 
 ## Limits
 
-Educational only — not an observational fit, full general relativity or an N-body solver.
+Educational only — the lensing view uses a thin-lens approximation, not geodesic ray tracing. Not an observational fit, full general relativity or an N-body solver.
 
 - Integration uses midpoint quadrature in log(a) with a finite early-time cutoff; the contracting branch is not integrated.
 - Comoving points are illustrative, not simulated gravitational structure.
