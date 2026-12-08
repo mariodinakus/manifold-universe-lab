@@ -143,3 +143,4 @@ h1 em { background-size: 200% 100%; animation: shimmer 8s linear infinite; }
 kbd { font: 11px var(--mono); border: 1px solid var(--line-strong); border-bottom-width: 2px; border-radius: 5px; padding: 1px 6px; color: var(--text); background: var(--surface-2); }
 #quiz h3 { font-size: 16px; margin: 6px 0 4px; }
 ::-webkit-scrollbar { width: 10px; } ::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 8px; }
+.top-links{align-items:center}.lang{padding:4px 10px;font-size:12px;font-weight:600;letter-spacing:.08em;border-radius:999px}

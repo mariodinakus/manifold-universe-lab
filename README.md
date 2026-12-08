@@ -10,7 +10,9 @@
 
 </div>
 
-Offline, dependency-free educational lab written in Greek. Drag to rotate, scroll to zoom, move the sliders.
+Offline, dependency-free educational lab (Greek, with an **EN/EL** switch). Drag to rotate, scroll to zoom, move the sliders.
+
+<p align="center"><img src="docs/blackhole.png" width="49%"> <img src="docs/curvature.png" width="49%"><br><img src="docs/tessellation.png" width="49%"> <img src="docs/transport.png" width="49%"></p>
 
 ## Features
 
@@ -21,6 +23,7 @@ Offline, dependency-free educational lab written in Greek. Drag to rotate, scrol
 - **Gravitational lensing**: black hole with shadow, Einstein ring, lensed procedural sky and accretion disk (thin-lens approximation)
 - 11 surfaces incl. pseudosphere (K=−1), trefoil knot tube and Enneper; smooth morphing between surfaces; Euler characteristic, orientability and K range per surface
 - Cosmic epoch jump buttons (CMB, first stars, z=1, future) with epoch labels
+- Greek / English interface switch (`i18n.js`)
 - Quiz and keyboard shortcuts (`1`–`5`, `Space`, `R`, `K`, `W`, `+`/`-`)
 - Expansion-history plot with milestones (first stars, today)
 - Shareable links: the full state (tab, sliders, preset) lives in the URL hash
@@ -54,6 +57,8 @@ Deploy on Vercel: import the repo, framework **Other**, no build command, output
 index.html   page markup
 styles.css   design system and layout
 app.js       models, numerics and Canvas rendering
+i18n.js      EL → EN translation layer
+docs/        screenshots and social preview
 favicon.svg
 ```
 
